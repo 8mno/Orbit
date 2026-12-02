@@ -321,6 +321,23 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
                                         LinkState.Connected(current.peer, System.currentTimeMillis() - pingSentAt)
                                 }
                             }
+                            "orbit.device.status" -> {
+                                val battery = packet.body.optInt("batteryPercent", -1).takeIf { it in 0..100 }
+                                val charging = if (packet.body.isNull("charging")) null else packet.body.optBoolean("charging")
+                                val total = packet.body.optLong("storageTotalBytes", -1).takeIf { it >= 0 }
+                                val free = packet.body.optLong("storageFreeBytes", -1).takeIf { it >= 0 }
+                                mutableRemoteDeviceStatus.value = RemoteDeviceStatus(
+                                    deviceId = packet.body.optString("deviceId"),
+                                    deviceName = packet.body.optString("deviceName"),
+                                    platform = packet.body.optString("platform"),
+                                    osVersion = packet.body.optString("osVersion"),
+                                    batteryPercent = battery,
+                                    charging = charging,
+                                    storageTotalBytes = total,
+                                    storageFreeBytes = free,
+                                    updatedAt = packet.body.optLong("updatedAt"),
+                                )
+                            }
                             "orbit.clipboard.update" -> {
                                 val text = packet.body.optString("text")
                                 if (text.toByteArray(Charsets.UTF_8).size <= MAX_CLIPBOARD_BYTES) {
