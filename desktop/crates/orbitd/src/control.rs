@@ -48,10 +48,28 @@ pub async fn handle_control(state: Arc<State>, mut stream: UnixStream) -> Result
             "back" | "home" => Some(json!({ "action": action })),
             "tap" => {
                 let mut coordinates = remainder.split_whitespace();
-                match (coordinates.next().and_then(|v| v.parse::<i32>().ok()),
-                       coordinates.next().and_then(|v| v.parse::<i32>().ok()),
-                       coordinates.next()) {
+                match (
+                    coordinates.next().and_then(|v| v.parse::<i32>().ok()),
+                    coordinates.next().and_then(|v| v.parse::<i32>().ok()),
+                    coordinates.next(),
+                ) {
                     (Some(x), Some(y), None) => Some(json!({ "action": "tap", "x": x, "y": y })),
+                    _ => None,
+                }
+            }
+            "swipe" => {
+                let mut coordinates = remainder.split_whitespace();
+                match (
+                    coordinates.next().and_then(|v| v.parse::<i32>().ok()),
+                    coordinates.next().and_then(|v| v.parse::<i32>().ok()),
+                    coordinates.next().and_then(|v| v.parse::<i32>().ok()),
+                    coordinates.next().and_then(|v| v.parse::<i32>().ok()),
+                    coordinates.next().and_then(|v| v.parse::<u64>().ok()).or(Some(300)),
+                    coordinates.next(),
+                ) {
+                    (Some(x1), Some(y1), Some(x2), Some(y2), Some(duration), None) => {
+                        Some(json!({ "action": "swipe", "x1": x1, "y1": y1, "x2": x2, "y2": y2, "duration": duration }))
+                    }
                     _ => None,
                 }
             }
@@ -61,7 +79,7 @@ pub async fn handle_control(state: Arc<State>, mut stream: UnixStream) -> Result
             _ => None,
         };
         if device_id.is_empty() {
-            error("usage: remote <device-id> back|home|tap <x> <y>|text <text>")
+            error("usage: remote <device-id> back|home|tap <x> <y>|swipe <x1> <y1> <x2> <y2> [duration]|text <text>")
         } else if let Some(body) = body {
             match state.send_to_device(device_id, Packet::new("orbit.remote.command", body)).await {
                 Ok(()) => ok(),
