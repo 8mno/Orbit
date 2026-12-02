@@ -3,9 +3,13 @@ package app.orbit.android.link
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.IntentFilter
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.os.BatteryManager
+import android.os.Environment
+import android.os.StatFs
 import android.util.Base64
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
@@ -30,6 +34,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -50,6 +55,17 @@ sealed interface LinkState {
 }
 
 data class IncomingFileOffer(val transferId: String, val name: String, val size: Long, val sha256: String)
+data class RemoteDeviceStatus(
+    val deviceId: String,
+    val deviceName: String,
+    val platform: String,
+    val osVersion: String,
+    val batteryPercent: Int?,
+    val charging: Boolean?,
+    val storageTotalBytes: Long?,
+    val storageFreeBytes: Long?,
+    val updatedAt: Long,
+)
 private data class OutgoingFile(val transferId: String, val uri: Uri, val name: String, val size: Long, val sha256: String)
 private data class ReceivingFile(
     val offer: IncomingFileOffer,
@@ -98,6 +114,8 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
     val incomingFileOffer: StateFlow<IncomingFileOffer?> = mutableIncomingFileOffer.asStateFlow()
     private val mutableClipboardStatus = MutableStateFlow<String?>(null)
     val clipboardStatus: StateFlow<String?> = mutableClipboardStatus.asStateFlow()
+    private val mutableRemoteDeviceStatus = MutableStateFlow<RemoteDeviceStatus?>(null)
+    val remoteDeviceStatus: StateFlow<RemoteDeviceStatus?> = mutableRemoteDeviceStatus.asStateFlow()
 
     val lastHost: String get() = prefs.getString("host", "") ?: ""
     val lastPort: String get() = prefs.getString("port", "17160") ?: "17160"
