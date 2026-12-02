@@ -46,6 +46,7 @@ import app.orbit.android.ui.theme.OrbitColors
 fun ConnectScreen(controller: LinkController) {
     val state by controller.state.collectAsState()
     val incomingOffer by controller.incomingFileOffer.collectAsState()
+    val clipboardStatus by controller.clipboardStatus.collectAsState()
     val sendFileLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         uri?.let(controller::sendFile)
     }
@@ -190,9 +191,11 @@ fun ConnectScreen(controller: LinkController) {
             is LinkState.Connected -> Panel("Paired with ${current.peer.deviceName}") {
                 PeerFields(current.peer)
                 current.lastPingMs?.let { Muted("Ping reply in $it ms") }
+                clipboardStatus?.let { Muted(it) }
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Button(onClick = { controller.ping() }) { Text("Ping") }
                     OutlinedButton(onClick = { sendFileLauncher.launch("*/*") }) { Text("Send file") }
+                    OutlinedButton(onClick = { controller.sendClipboard() }) { Text("Send clipboard") }
                     OutlinedButton(onClick = { controller.forget(current.peer.deviceId) }) { Text("Forget") }
                 }
             }
