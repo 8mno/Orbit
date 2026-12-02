@@ -1,13 +1,31 @@
 [workspace]
 resolver = "2"
-members = ["crates/orbit-core"]
+members = [
+    "crates/orbit-core",
+    "crates/orbit-net",
+    "crates/orbitd",
+    "crates/orbitctl",
+]
 
 [workspace.package]
 version = "0.1.0"
 edition = "2021"
-rust-version = "1.75"
 publish = false
 
 [workspace.dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+rcgen = "0.13"
+sha2 = "0.10"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring"] }
+tokio = { version = "1", default-features = false, features = ["rt", "net", "io-util", "macros", "time", "signal"] }
+orbit-core = { path = "crates/orbit-core" }
+orbit-net = { path = "crates/orbit-net" }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

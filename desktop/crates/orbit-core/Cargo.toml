@@ -3,7 +3,6 @@ name = "orbit-core"
 description = "Orbit Link protocol: packet type and newline-delimited JSON framing"
 version.workspace = true
 edition.workspace = true
-rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
