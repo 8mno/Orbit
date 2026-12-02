@@ -234,9 +234,12 @@ struct ConnectionGuard {
 
 impl Drop for ConnectionGuard {
     fn drop(&mut self) {
-        self.state
-            .unregister_connection(&self.device_id, &self.sender);
-        self.state.cancel_transfers_for_device(&self.device_id);
+        if self
+            .state
+            .unregister_connection(&self.device_id, &self.sender)
+        {
+            self.state.cancel_transfers_for_device(&self.device_id);
+        }
     }
 }
 
