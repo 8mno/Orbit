@@ -5,7 +5,7 @@ use std::process::ExitCode;
 use orbit_core::{paths, StatusReply};
 
 const USAGE: &str =
-    "usage: orbitctl status | accept | reject | unpair <device id> | send-file <device id> <path>";
+    "usage: orbitctl status | accept | reject | unpair <device id> | send-file <device id> <path> | send-clipboard <device id>";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -25,6 +25,10 @@ fn main() -> ExitCode {
         ["send-file", id, path] => command(
             &format!("send-file {id} {path}"),
             "File transfer completed.",
+        ),
+        ["send-clipboard", id] => command(
+            &format!("send-clipboard {id}"),
+            "Clipboard queued for the paired device.",
         ),
         _ => {
             eprintln!("{USAGE}");
