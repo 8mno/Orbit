@@ -43,7 +43,8 @@ import app.orbit.android.ui.theme.OrbitColors
 @Composable
 fun ConnectScreen(controller: LinkController) {
     val state by controller.state.collectAsState()
-    val discovery = remember { DesktopDiscovery(LocalContext.current) }
+    val context = LocalContext.current
+    val discovery = remember { DesktopDiscovery(context) }
     val discovered by discovery.devices.collectAsState()
     DisposableEffect(discovery) {
         discovery.start()
