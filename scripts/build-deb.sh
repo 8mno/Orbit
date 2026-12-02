@@ -33,4 +33,5 @@ install -d "$PKG_ROOT/usr/lib/systemd/user/default.target.wants"
 ln -s ../orbitd.service "$PKG_ROOT/usr/lib/systemd/user/default.target.wants/orbitd.service"
 
 mkdir -p "$OUT_DIR"
+chmod 0755 "$PKG_ROOT"
 dpkg-deb --build --root-owner-group "$PKG_ROOT" "$OUT_DIR/orbit_${VERSION}_${ARCH}.deb"
