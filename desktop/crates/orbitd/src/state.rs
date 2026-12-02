@@ -119,7 +119,8 @@ impl State {
     }
 
     pub fn set_remote_control_enabled(&self, enabled: bool) {
-        self.remote_control_enabled.store(enabled, Ordering::Relaxed);
+        self.remote_control_enabled
+            .store(enabled, Ordering::Relaxed);
     }
 
     pub fn remote_control_enabled(&self) -> bool {
