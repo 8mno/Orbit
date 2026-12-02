@@ -96,6 +96,22 @@ fn status() -> Result<(), String> {
     println!("Fingerprint:  {}", status.fingerprint);
     println!("Port:         {}", status.port);
     println!("Protocol:     {}", status.protocol_version);
+    println!(
+        "Remote input: {}",
+        if status.remote_control_enabled { "enabled" } else { "disabled" }
+    );
+    for device in &status.device_status {
+        println!(
+            "Status:       {} · {} · {}",
+            device.device_name, device.platform, device.os_version
+        );
+        if let Some(battery) = device.battery_percent {
+            println!("Battery:      {battery}%");
+        }
+        if let (Some(total), Some(free)) = (device.storage_total_bytes, device.storage_free_bytes) {
+            println!("Storage:      {} / {} bytes free", free, total);
+        }
+    }
     if status.paired.is_empty() {
         println!("Paired:       none");
     } else {
