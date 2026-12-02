@@ -145,22 +145,41 @@ pub async fn send_file(state: &State, device_id: &str, source: &Path) -> Result<
         return Err("file transfer was rejected on the phone".into());
     }
 
-    let mut file = File::open(source).await.map_err(|e| e.to_string())?;
-    let mut offset = 0u64;
-    loop {
-        let count = file.read(&mut buffer).await.map_err(|e| e.to_string())?;
-        if count == 0 { break; }
-        let encoded = STANDARD.encode(&buffer[..count]);
-        state.send_to_device(device_id, Packet::new("orbit.file.chunk", serde_json::json!({
+    let result = state.begin_outgoing_result(transfer_id.clone());
+    let transfer_result = async {
+        let mut file = File::open(source).await.map_err(|e| e.to_string())?;
+        let mut offset = 0u64;
+        loop {
+            let count = file.read(&mut buffer).await.map_err(|e| e.to_string())?;
+            if count == 0 { break; }
+            let encoded = STANDARD.encode(&buffer[..count]);
+            state.send_to_device(device_id, Packet::new("orbit.file.chunk", serde_json::json!({
+                "transferId": transfer_id,
+                "offset": offset,
+                "data": encoded,
+            })))?;
+            offset += count as u64;
+        }
+        state.send_to_device(device_id, Packet::new("orbit.file.complete", serde_json::json!({
             "transferId": transfer_id,
-            "offset": offset,
-            "data": encoded,
         })))?;
-        offset += count as u64;
+        Ok::<(), String>(())
+    }.await;
+    if let Err(error) = transfer_result {
+        state.resolve_outgoing_result(&transfer_id, false);
+        let _ = state.send_to_device(device_id, Packet::new("orbit.file.cancel", serde_json::json!({
+            "transferId": transfer_id,
+        })));
+        return Err(error);
     }
-    state.send_to_device(device_id, Packet::new("orbit.file.complete", serde_json::json!({
-        "transferId": transfer_id,
-    })))?;
+    let completed = timeout(Duration::from_secs(120), result)
+        .await
+        .map_err(|_| "file transfer completion timed out")?
+        .map_err(|_| "device disconnected before confirming the file")?;
+    state.resolve_outgoing_result(&transfer_id, false);
+    if !completed {
+        return Err("phone reported a failed file transfer".into());
+    }
     Ok(())
 }
 
