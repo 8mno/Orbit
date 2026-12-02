@@ -1,5 +1,7 @@
 package app.orbit.android.ui
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -43,6 +45,13 @@ import app.orbit.android.ui.theme.OrbitColors
 @Composable
 fun ConnectScreen(controller: LinkController) {
     val state by controller.state.collectAsState()
+    val incomingOffer by controller.incomingFileOffer.collectAsState()
+    val sendFileLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        uri?.let(controller::sendFile)
+    }
+    val saveFileLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("*/*")) { uri ->
+        if (uri != null) controller.acceptIncomingFile(uri) else controller.rejectIncomingFile()
+    }
     val context = LocalContext.current
     val discovery = remember { DesktopDiscovery(context) }
     val discovered by discovery.devices.collectAsState()
@@ -183,7 +192,19 @@ fun ConnectScreen(controller: LinkController) {
                 current.lastPingMs?.let { Muted("Ping reply in $it ms") }
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Button(onClick = { controller.ping() }) { Text("Ping") }
+                    OutlinedButton(onClick = { sendFileLauncher.launch("*/*") }) { Text("Send file") }
                     OutlinedButton(onClick = { controller.forget(current.peer.deviceId) }) { Text("Forget") }
+                }
+            }
+        }
+
+        incomingOffer?.let { offer ->
+            Panel("Incoming file") {
+                Text(offer.name, color = OrbitColors.Text, fontWeight = FontWeight.SemiBold)
+                Muted("${offer.size} bytes · SHA-256 verified after transfer")
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Button(onClick = { saveFileLauncher.launch(offer.name) }) { Text("Save file") }
+                    OutlinedButton(onClick = { controller.rejectIncomingFile() }) { Text("Reject") }
                 }
             }
         }
