@@ -181,6 +181,11 @@ where
                     let transfer_id = packet.body["transferId"].as_str().unwrap_or("");
                     state.resolve_outgoing_transfer(transfer_id, false);
                 }
+                "orbit.file.result" if trusted => {
+                    let transfer_id = packet.body["transferId"].as_str().unwrap_or("");
+                    let success = packet.body["ok"].as_bool().unwrap_or(false);
+                    state.resolve_outgoing_result(transfer_id, success);
+                }
                 _ => {}
             }
         }
