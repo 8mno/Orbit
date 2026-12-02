@@ -366,7 +366,6 @@ mod tests {
     use base64::engine::general_purpose::STANDARD;
     use base64::Engine;
     use sha2::{Digest, Sha256};
-    use std::path::PathBuf;
 
     #[test]
     fn file_names_are_reduced_to_safe_leaf_names() {
