@@ -105,6 +105,12 @@ impl IncomingTransfer {
     }
 }
 
+impl Drop for IncomingTransfer {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.temporary_path);
+    }
+}
+
 pub async fn send_file(state: &State, device_id: &str, source: &Path) -> Result<(), String> {
     let metadata = fs::metadata(source).await.map_err(|e| e.to_string())?;
     if !metadata.is_file() {
@@ -135,12 +141,19 @@ pub async fn send_file(state: &State, device_id: &str, source: &Path) -> Result<
         "name": name,
         "size": metadata.len(),
         "sha256": digest,
-    })))?;
+    }))).await?;
 
-    let accepted = timeout(Duration::from_secs(60), decision)
-        .await
-        .map_err(|_| "file transfer approval timed out")?
-        .map_err(|_| "device disconnected before approving the file")?;
+    let accepted = match timeout(Duration::from_secs(60), decision).await {
+        Ok(Ok(accepted)) => accepted,
+        Ok(Err(_)) => {
+            state.resolve_outgoing_transfer(&transfer_id, false);
+            return Err("device disconnected before approving the file".into());
+        }
+        Err(_) => {
+            state.resolve_outgoing_transfer(&transfer_id, false);
+            return Err("file transfer approval timed out".into());
+        }
+    };
     if !accepted {
         return Err("file transfer was rejected on the phone".into());
     }
@@ -157,25 +170,32 @@ pub async fn send_file(state: &State, device_id: &str, source: &Path) -> Result<
                 "transferId": transfer_id,
                 "offset": offset,
                 "data": encoded,
-            })))?;
+            }))).await?;
             offset += count as u64;
         }
         state.send_to_device(device_id, Packet::new("orbit.file.complete", serde_json::json!({
             "transferId": transfer_id,
-        })))?;
+        }))).await?;
         Ok::<(), String>(())
     }.await;
     if let Err(error) = transfer_result {
         state.resolve_outgoing_result(&transfer_id, false);
         let _ = state.send_to_device(device_id, Packet::new("orbit.file.cancel", serde_json::json!({
             "transferId": transfer_id,
-        })));
+        }))).await;
         return Err(error);
     }
-    let completed = timeout(Duration::from_secs(120), result)
-        .await
-        .map_err(|_| "file transfer completion timed out")?
-        .map_err(|_| "device disconnected before confirming the file")?;
+    let completed = match timeout(Duration::from_secs(120), result).await {
+        Ok(Ok(completed)) => completed,
+        Ok(Err(_)) => {
+            state.resolve_outgoing_result(&transfer_id, false);
+            return Err("device disconnected before confirming the file".into());
+        }
+        Err(_) => {
+            state.resolve_outgoing_result(&transfer_id, false);
+            return Err("file transfer completion timed out".into());
+        }
+    };
     state.resolve_outgoing_result(&transfer_id, false);
     if !completed {
         return Err("phone reported a failed file transfer".into());
