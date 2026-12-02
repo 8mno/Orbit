@@ -187,6 +187,8 @@ async fn pairing_then_reconnect_then_unpair() {
 
     let (mut again, hello) = Phone::connect(addr, &phone_id).await;
     assert_eq!(hello.body["paired"], true);
+    let status_packet = again.recv().await;
+    assert_eq!(status_packet.kind, "orbit.device.status");
     again.send("orbit.ping", json!({ "n": 2 })).await;
     assert_eq!(again.recv().await.body["n"], 2);
     drop(again);
