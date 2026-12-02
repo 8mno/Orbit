@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.util.Base64
+import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import app.orbit.android.core.Packet
 import app.orbit.android.core.Pairing
@@ -50,6 +51,7 @@ data class IncomingFileOffer(val transferId: String, val name: String, val size:
 private data class OutgoingFile(val transferId: String, val uri: Uri, val name: String, val size: Long, val sha256: String)
 private data class ReceivingFile(
     val offer: IncomingFileOffer,
+    val uri: Uri,
     val output: OutputStream,
     val digest: MessageDigest = MessageDigest.getInstance("SHA-256"),
     var received: Long = 0,
@@ -321,6 +323,7 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
                                         active.received += bytes.size
                                     } catch (e: Exception) {
                                         runCatching { active.output.close() }
+                                        discardPartialFile(active.uri)
                                         receivingFile = null
                                         send(Packet.create("orbit.file.reject", JSONObject()
                                             .put("transferId", transferId)
@@ -335,6 +338,7 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
                                     val actualHash = active.digest.digest().joinToString("") { "%02x".format(it) }
                                     val ok = active.received == active.offer.size && actualHash.equals(active.offer.sha256, true)
                                     runCatching { active.output.close() }
+                                    if (!ok) discardPartialFile(active.uri)
                                     receivingFile = null
                                     send(Packet.create("orbit.file.result", JSONObject()
                                         .put("transferId", transferId)
@@ -376,6 +380,7 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
                                 if (outgoingFile?.transferId == transferId) outgoingFile = null
                                 if (receivingFile?.offer?.transferId == transferId) {
                                     runCatching { receivingFile?.output?.close() }
+                                    receivingFile?.uri?.let(::discardPartialFile)
                                     receivingFile = null
                                 }
                             }
@@ -455,7 +460,7 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
                                 try {
                                     val output = appContext.contentResolver.openOutputStream(event.command.uri, "w")
                                         ?: throw IOException("Cannot open destination")
-                                    receivingFile = ReceivingFile(offer, output)
+                                    receivingFile = ReceivingFile(offer, event.command.uri, output)
                                     mutableIncomingFileOffer.value = null
                                     send(Packet.create("orbit.file.accept", JSONObject().put("transferId", offer.transferId)))
                                 } catch (e: Exception) {
@@ -483,6 +488,17 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
             fail("Connection error: ${describe(e)}")
         } finally {
             timer?.cancel()
+            receivingFile?.let {
+                runCatching { it.output.close() }
+                discardPartialFile(it.uri)
+            }
+            receivingFile = null
+            mutableIncomingFileOffer.value = null
+            outgoingFile = null
         }
+    }
+
+    private fun discardPartialFile(uri: Uri) {
+        runCatching { DocumentsContract.deleteDocument(appContext.contentResolver, uri) }
     }
 }
