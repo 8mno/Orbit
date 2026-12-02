@@ -91,3 +91,11 @@ Record the source/destination sizes and SHA-256 values. Do not mark transfer as 
 4. Wait at least one minute and confirm the update timestamp advances.
 5. Confirm the Android screen shows desktop OS information and optional desktop battery status.
 6. Disconnect and confirm the last report remains timestamped rather than being presented as live.
+
+
+## Desktop-to-phone notifications
+
+1. Grant Orbit Android notification display permission.
+2. Run `orbitctl notify <device-id> "Orbit test" "Hello from Linux"`.
+3. Confirm Android displays the notification and that it is not forwarded back to Linux as a loop.
+4. Revoke Android notification permission and confirm Orbit reports the notification could not be displayed.
