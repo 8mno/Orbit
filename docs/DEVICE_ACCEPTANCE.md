@@ -1,0 +1,51 @@
+# Orbit real-device acceptance
+
+Run this checklist on the owner's Linux Mint 21.3 XFCE desktop and Android 15 Tecno phone. A CI-green build is not a substitute for these checks.
+
+## Before testing
+
+- Install the latest CI-generated Debian package on Linux Mint.
+- Install the matching CI-generated debug APK on Android.
+- Connect both devices to the same non-guest Wi-Fi network.
+- Confirm the router does not enable client/AP isolation.
+- Keep the desktop daemon running: `systemctl --user status orbitd.service`.
+- Confirm the desktop TCP listener: `ss -ltnp | grep 17160`.
+
+## Discovery
+
+1. Open Orbit on Android and wait up to 30 seconds.
+2. Confirm the Linux desktop appears under “Nearby Orbit desktops”.
+3. Confirm the discovered port is 17160.
+4. Select the desktop and tap Connect.
+5. Confirm the desktop identity name and fingerprint match the expected paired desktop.
+6. If the desktop is not discovered, run `avahi-browse -rt _orbit._tcp` on Linux and check that UDP 5353 multicast is allowed on the LAN.
+
+## Pairing and transport
+
+1. On a first connection, verify that Orbit requires a pairing request.
+2. Compare the eight-digit verification code on phone and desktop.
+3. Accept on both devices only when the codes match.
+4. Confirm the phone reaches Connected and desktop `orbitctl status` lists the paired phone.
+5. Disconnect, reconnect, and confirm the existing trust is reused without asking to pair again.
+6. Reject a new/unpaired device and confirm it is not added to the trust store.
+
+## Reconnection
+
+1. Keep Orbit connected.
+2. Disable Wi-Fi on one device for 15 seconds, then re-enable it.
+3. Confirm Android shows Reconnecting and returns to Connected without another pairing.
+4. Repeat by restarting `orbitd.service`.
+5. Explicitly tap Disconnect and confirm the foreground notification disappears and no automatic reconnect starts.
+
+## Background service
+
+1. Connect Orbit and confirm the ongoing “Orbit is running” notification appears.
+2. Press Home and leave the app backgrounded for at least five minutes.
+3. Confirm the desktop connection remains usable.
+4. Lock the phone for five minutes and repeat.
+5. On HiOS, set Orbit battery usage to Unrestricted / allow background activity if the OS kills it; repeat after a reboot.
+6. Confirm tapping Disconnect removes the ongoing notification.
+
+## Record results
+
+For each step, record Pass / Fail / Not tested, Android build number, Linux kernel version, router model, and relevant daemon logs. Do not report a failed or untested step as verified.

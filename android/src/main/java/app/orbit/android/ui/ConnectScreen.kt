@@ -19,6 +19,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -27,10 +28,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import app.orbit.android.link.DesktopDiscovery
 import app.orbit.android.link.Identity
 import app.orbit.android.link.LinkController
 import app.orbit.android.link.LinkState
@@ -40,6 +43,13 @@ import app.orbit.android.ui.theme.OrbitColors
 @Composable
 fun ConnectScreen(controller: LinkController) {
     val state by controller.state.collectAsState()
+    val context = LocalContext.current
+    val discovery = remember { DesktopDiscovery(context) }
+    val discovered by discovery.devices.collectAsState()
+    DisposableEffect(discovery) {
+        discovery.start()
+        onDispose { discovery.stop() }
+    }
     var identity by remember { mutableStateOf<Result<Identity>?>(null) }
     var host by rememberSaveable { mutableStateOf(controller.lastHost) }
     var port by rememberSaveable { mutableStateOf(controller.lastPort) }
@@ -72,6 +82,28 @@ fun ConnectScreen(controller: LinkController) {
         }
 
         val idle = state is LinkState.Idle || state is LinkState.Failed
+        Panel("Nearby Orbit desktops") {
+            if (discovered.isEmpty()) {
+                Muted("Searching this Wi-Fi network for Orbit desktops…")
+            } else {
+                discovered.forEach { device ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(device.name, color = OrbitColors.Text)
+                            Muted("${device.host}:${device.port}")
+                        }
+                        OutlinedButton(onClick = {
+                            host = device.host
+                            port = device.port.toString()
+                        }) { Text("Select") }
+                    }
+                }
+            }
+        }
+
         Panel("Desktop") {
             OutlinedTextField(
                 value = host,
@@ -109,6 +141,9 @@ fun ConnectScreen(controller: LinkController) {
         when (val current = state) {
             LinkState.Idle -> Unit
             LinkState.Connecting -> Panel("Connecting") { Muted("Opening a secure connection…") }
+            is LinkState.Reconnecting -> Panel("Reconnecting") {
+                Muted("Connection interrupted. Retrying automatically (attempt ${current.attempt})…")
+            }
             is LinkState.Failed -> Panel("Connection failed") { Muted(current.message) }
 
             is LinkState.NeedsPairing -> Panel("Desktop found") {

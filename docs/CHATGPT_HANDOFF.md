@@ -91,3 +91,25 @@ No fake battery, storage, activity, file-transfer, clipboard, notification, or r
 - GTK3, not Electron/web.
 - Only show features backed by real implementation. Stats, file transfer, clipboard, battery, notifications, and remote control remain absent until implemented.
 - Android uses normal system status/navigation bars, not the iOS-style mockup status bar.
+
+
+## Phase 2.1 (PR #5): LAN discovery and persistent connection
+
+Implemented on `feature/orbit-phase-2-discovery-service`:
+- Desktop daemon advertises `_orbit._tcp.local.` using DNS-SD/mDNS and includes protocol version 1.
+- Android uses `NsdManager` to discover Orbit desktops on the current LAN and lets the user select the advertised host and port.
+- Android starts a connected-device foreground service from the explicit Connect action. The service holds the application process in the foreground while the controller owns the socket.
+- The Android controller retries interrupted connections with exponential backoff capped at 30 seconds. Explicit disconnect disables retries and stops the foreground service.
+- Discovery is a locator only: TLS 1.3 mutual authentication, certificate identity binding, and the existing two-sided pairing remain mandatory.
+
+PR #5 CI initially exposed two straightforward issues (Rust import formatting and calling `LocalContext.current` inside a non-composable `remember` calculation); both were corrected. Final CI for the latest commit must be checked before merge.
+
+### Real-device acceptance checklist
+
+CI cannot prove Wi-Fi multicast routing, Android NSD behavior, HiOS background survival, or TLS interoperability on the owner's hardware. Use `docs/DEVICE_ACCEPTANCE.md` and record actual outcomes before calling device verification complete.
+
+### Remaining phases
+
+- Phase 2.2: bounded, integrity-checked two-way file transfer.
+- Phase 2.3: user-initiated clipboard sync, notification-listener bridge, and device/battery telemetry.
+- Phase 2.4: opt-in remote input with explicit Android AccessibilityService enablement and a narrow desktop input bridge.

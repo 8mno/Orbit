@@ -1,6 +1,7 @@
 package app.orbit.android.link
 
 import android.content.Context
+import android.content.Intent
 import android.os.Build
 import app.orbit.android.core.Packet
 import app.orbit.android.core.Pairing
@@ -27,6 +28,7 @@ import org.json.JSONObject
 sealed interface LinkState {
     data object Idle : LinkState
     data object Connecting : LinkState
+    data class Reconnecting(val attempt: Int) : LinkState
     data class NeedsPairing(val peer: PeerInfo) : LinkState
     data class Pairing(
         val peer: PeerInfo,
@@ -71,17 +73,38 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
 
     private var job: Job? = null
     private var commands: Channel<Command>? = null
+    @Volatile private var reconnectRequested = false
 
     suspend fun identity(): Result<Identity> = identityDeferred.await()
 
     fun connect(host: String, port: Int) {
         val current = mutableState.value
-        if (current !is LinkState.Idle && current !is LinkState.Failed) return
+        if (current !is LinkState.Idle && current !is LinkState.Failed && current !is LinkState.Reconnecting) return
         prefs.edit().putString("host", host).putString("port", port.toString()).apply()
-        job?.cancel()
+        reconnectRequested = true
+        startConnection(host, port)
+        val service = Intent(appContext, app.orbit.android.OrbitConnectionService::class.java)
+        if (Build.VERSION.SDK_INT >= 26) appContext.startForegroundService(service) else appContext.startService(service)
+    }
+
+    private fun startConnection(host: String, port: Int) {
+        if (job?.isActive == true) return
         val queue = Channel<Command>(Channel.UNLIMITED)
         commands = queue
         job = scope.launch { run(host, port, queue) }
+    }
+
+    fun resumeAutoReconnect() {
+        reconnectRequested = true
+        if (job?.isActive == true) return
+        val host = lastHost
+        val port = lastPort.toIntOrNull() ?: return
+        if (host.isNotBlank() && port in 1..65535) startConnection(host, port)
+    }
+
+    fun stopAutoReconnect() {
+        reconnectRequested = false
+        if (job?.isActive == true) post(Command.Disconnect) else mutableState.value = LinkState.Idle
     }
 
     fun requestPairing() = post(Command.RequestPairing)
@@ -93,7 +116,9 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
     fun ping() = post(Command.Ping)
 
     fun disconnect() {
+        reconnectRequested = false
         if (job?.isActive == true) post(Command.Disconnect) else mutableState.value = LinkState.Idle
+        appContext.stopService(Intent(appContext, app.orbit.android.OrbitConnectionService::class.java))
     }
 
     /** Removes a paired desktop and drops the connection. */
@@ -113,19 +138,26 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
     private fun describe(e: Exception): String = e.message ?: e.javaClass.simpleName
 
     private suspend fun run(host: String, port: Int, queue: Channel<Command>) {
-        mutableState.value = LinkState.Connecting
         val identity = identityDeferred.await().getOrElse {
             fail("Identity error: ${it.message}")
             return
         }
-        val session = try {
-            withContext(Dispatchers.IO) { OrbitLink.connect(identity, host, port) }
-        } catch (e: Exception) {
-            if (e is CancellationException) throw e
-            fail(describe(e))
-            return
+        var attempt = 0
+        while (reconnectRequested) {
+            mutableState.value = if (attempt == 0) LinkState.Connecting else LinkState.Reconnecting(attempt)
+            try {
+                val session = withContext(Dispatchers.IO) { OrbitLink.connect(identity, host, port) }
+                session.use { handle(identity, it, queue) }
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                fail(describe(e))
+            }
+            if (!reconnectRequested) break
+            attempt += 1
+            mutableState.value = LinkState.Reconnecting(attempt)
+            delay((1_000L shl (attempt - 1).coerceAtMost(5)).coerceAtMost(30_000L))
         }
-        session.use { handle(identity, it, queue) }
+        if (!reconnectRequested) mutableState.value = LinkState.Idle
     }
 
     private suspend fun handle(identity: Identity, session: OrbitSession, queue: Channel<Command>) {
