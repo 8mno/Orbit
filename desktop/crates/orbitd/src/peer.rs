@@ -1,7 +1,7 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::error::Error;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use orbit_core::{DeviceStatus, Packet, PacketReader, PairedDevice, PROTOCOL_VERSION};
 use orbit_net::tls;
@@ -68,6 +68,7 @@ where
 
     let mut reader = PacketReader::new();
     let mut transfers: HashMap<String, IncomingTransfer> = HashMap::new();
+    let mut remote_event_times: VecDeque<Instant> = VecDeque::new();
     let mut buf = [0u8; 4096];
     loop {
         let n = if trusted {
@@ -162,6 +163,38 @@ where
                             "orbit.notification.result",
                             json!({ "ok": false, "reason": error }),
                         ),
+                    };
+                    send(stream, &response).await?;
+                }
+                "orbit.remote.input" if trusted => {
+                    let response = if !state.remote_control_enabled() {
+                        Packet::new(
+                            "orbit.remote.result",
+                            json!({ "ok": false, "reason": "Remote input is disabled on this desktop" }),
+                        )
+                    } else {
+                        let now = Instant::now();
+                        while remote_event_times
+                            .front()
+                            .is_some_and(|time| now.duration_since(*time) >= Duration::from_secs(1))
+                        {
+                            remote_event_times.pop_front();
+                        }
+                        if remote_event_times.len() >= 30 {
+                            Packet::new(
+                                "orbit.remote.result",
+                                json!({ "ok": false, "reason": "Remote input rate limit exceeded" }),
+                            )
+                        } else {
+                            remote_event_times.push_back(now);
+                            match crate::remote_input::execute(&packet.body).await {
+                                Ok(()) => Packet::new("orbit.remote.result", json!({ "ok": true })),
+                                Err(error) => Packet::new(
+                                    "orbit.remote.result",
+                                    json!({ "ok": false, "reason": error }),
+                                ),
+                            }
+                        }
                     };
                     send(stream, &response).await?;
                 }
