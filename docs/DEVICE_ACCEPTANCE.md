@@ -99,7 +99,7 @@ Record the source/destination sizes and SHA-256 values. Do not mark transfer as 
 2. From Android, try the touchpad before enabling desktop remote input; Linux must reject it.
 3. Run `orbitctl remote-enable` on Linux and confirm `orbitctl status` reports enabled.
 4. On Android, drag and tap the touchpad; verify pointer movement and clicks on the Linux X11 desktop.
-5. Test right click and bounded scroll actions.
+5. Test right click, bounded scroll, Enter, Escape, Backspace, and text entry.
 6. Run `orbitctl remote-disable` and confirm phone-originated input stops immediately.
 7. Enable Orbit under Android Accessibility settings.
 8. From Linux, test `orbitctl remote <device-id> back`, `home`, `tap <x> <y>`, and `text <message>`.
