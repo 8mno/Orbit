@@ -114,7 +114,9 @@ pub async fn handle_control(state: Arc<State>, mut stream: UnixStream) -> Result
             || title.is_empty()
             || text.is_empty()
             || title.len() > 512
-            || text.len() > 8 * 1024
+            || text.len() > 2 * 1024
+            || title.chars().any(char::is_control)
+            || text.chars().any(char::is_control)
         {
             error("usage: notify <device-id> <title> <message>")
         } else {
