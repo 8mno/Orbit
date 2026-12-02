@@ -41,7 +41,7 @@ where
 {
     let mut trusted = state.is_trusted(fingerprint);
     let device_id = fingerprint[..32].to_string();
-    let (outbound_tx, mut outbound_rx) = mpsc::unbounded_channel();
+    let (outbound_tx, mut outbound_rx) = mpsc::channel(8);
     let _connection = ConnectionGuard {
         state: state.clone(),
         device_id: device_id.clone(),
@@ -195,7 +195,7 @@ where
 struct ConnectionGuard {
     state: Arc<State>,
     device_id: String,
-    sender: mpsc::UnboundedSender<Packet>,
+    sender: mpsc::Sender<Packet>,
 }
 
 impl Drop for ConnectionGuard {
