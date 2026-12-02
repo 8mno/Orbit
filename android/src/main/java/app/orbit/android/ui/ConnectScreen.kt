@@ -254,7 +254,7 @@ fun ConnectScreen(controller: LinkController) {
                     },
                 contentAlignment = Alignment.Center,
             ) {
-                Text("Touchpad · drag to move · tap to click", color = OrbitColors.Muted)
+                Text("Touchpad · drag to move · tap to click", color = OrbitColors.TextMuted)
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = { controller.sendRemoteInput("click", button = 3) }) {
