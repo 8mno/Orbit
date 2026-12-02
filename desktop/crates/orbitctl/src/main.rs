@@ -36,7 +36,7 @@ fn main() -> ExitCode {
                 &format!("notify {id} {title} {message}"),
                 "Notification queued for the paired device.",
             )
-        },
+        }
         ["remote-enable"] => command(
             "remote-enable",
             "Remote input enabled until the daemon restarts.",
@@ -62,7 +62,7 @@ fn main() -> ExitCode {
                 &format!("remote {id} text {message}"),
                 "Remote text queued.",
             )
-        },
+        }
         _ => {
             eprintln!("{USAGE}");
             return ExitCode::from(2);
