@@ -386,8 +386,8 @@ mod tests {
 
     #[tokio::test]
     async fn incoming_transfer_checks_offsets_and_sha256_before_commit() {
-        let directory = std::env::temp_dir()
-            .join(format!("orbit-transfer-test-{}", std::process::id()));
+        let directory =
+            std::env::temp_dir().join(format!("orbit-transfer-test-{}", std::process::id()));
         let _ = tokio::fs::remove_dir_all(&directory).await;
         tokio::fs::create_dir_all(&directory).await.unwrap();
         let bytes = b"Orbit transfer integrity test";
