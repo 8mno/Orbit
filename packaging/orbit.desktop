@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Orbit
+Comment=Connect your Android phone and Linux desktop
+Exec=orbit-ui
+TryExec=orbit-ui
+Icon=orbit
+Terminal=false
+Categories=Network;Utility;
+X-GNOME-Autostart-enabled=true

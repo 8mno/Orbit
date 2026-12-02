@@ -1,0 +1,10 @@
+Package: orbit
+Version: @VERSION@
+Section: net
+Priority: optional
+Architecture: @ARCH@
+Depends: libc6, python3, python3-gi, gir1.2-gtk-3.0, systemd
+Maintainer: Orbit Project
+Description: Local Android and Linux device integration
+ Orbit connects an Android phone and a Linux desktop over the local
+ network for secure pairing and future device-sharing features.
