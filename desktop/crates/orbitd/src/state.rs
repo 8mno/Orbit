@@ -22,7 +22,7 @@ pub struct State {
     pub port: u16,
     trust: Mutex<TrustStore>,
     pending: Mutex<Option<Pending>>,
-    connections: Mutex<HashMap<String, mpsc::UnboundedSender<Packet>>>,
+    connections: Mutex<HashMap<String, mpsc::Sender<Packet>>>,
     outgoing_transfers: Mutex<HashMap<String, oneshot::Sender<bool>>>,
     outgoing_results: Mutex<HashMap<String, oneshot::Sender<bool>>>,
 }
@@ -148,10 +148,10 @@ impl State {
     }
 
     /// Queues a packet for the active authenticated session.
-    pub fn send_to_device(&self, device_id: &str, packet: Packet) -> Result<(), String> {
+    pub async fn send_to_device(&self, device_id: &str, packet: Packet) -> Result<(), String> {
         let sender = self.connections.lock().unwrap().get(device_id).cloned()
             .ok_or_else(|| "device is not connected".to_string())?;
-        sender.send(packet).map_err(|_| "device connection is no longer available".to_string())
+        sender.send(packet).await.map_err(|_| "device connection is no longer available".to_string())
     }
 
     pub fn status(&self) -> StatusReply {
