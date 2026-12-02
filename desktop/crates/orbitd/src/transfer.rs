@@ -418,7 +418,7 @@ mod tests {
 
     #[tokio::test]
     async fn incoming_transfer_rejects_a_bad_digest() {
-        let directory = PathBuf::from(std::env::temp_dir())
+        let directory = std::env::temp_dir()
             .join(format!("orbit-transfer-bad-hash-{}", std::process::id()));
         let _ = tokio::fs::remove_dir_all(&directory).await;
         tokio::fs::create_dir_all(&directory).await.unwrap();
