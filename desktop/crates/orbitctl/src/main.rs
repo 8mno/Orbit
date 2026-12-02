@@ -5,7 +5,7 @@ use std::process::ExitCode;
 use orbit_core::{paths, StatusReply};
 
 const USAGE: &str =
-    "usage: orbitctl status | accept | reject | unpair <device id> | send-file <device id> <path> | send-clipboard <device id>";
+    "usage: orbitctl status | accept | reject | unpair <device id> | send-file <device id> <path> | send-clipboard <device id> | remote-enable | remote-disable";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -30,6 +30,8 @@ fn main() -> ExitCode {
             &format!("send-clipboard {id}"),
             "Clipboard queued for the paired device.",
         ),
+        ["remote-enable"] => command("remote-enable", "Remote input enabled until the daemon restarts."),
+        ["remote-disable"] => command("remote-disable", "Remote input disabled."),
         _ => {
             eprintln!("{USAGE}");
             return ExitCode::from(2);
