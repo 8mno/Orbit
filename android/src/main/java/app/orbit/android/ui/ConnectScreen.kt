@@ -263,6 +263,11 @@ fun ConnectScreen(controller: LinkController) {
                 OutlinedButton(onClick = { controller.sendRemoteScroll("up", 2) }) { Text("Scroll up") }
                 OutlinedButton(onClick = { controller.sendRemoteScroll("down", 2) }) { Text("Scroll down") }
             }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = { controller.sendRemoteKey("Return") }) { Text("Enter") }
+                OutlinedButton(onClick = { controller.sendRemoteKey("Escape") }) { Text("Esc") }
+                OutlinedButton(onClick = { controller.sendRemoteKey("BackSpace") }) { Text("Backspace") }
+            }
             OutlinedTextField(
                 value = remoteText,
                 onValueChange = { remoteText = it.take(512) },
