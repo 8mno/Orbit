@@ -84,7 +84,8 @@ impl IncomingTransfer {
             let _ = fs::remove_file(&self.temporary_path).await;
             return Err("received file size does not match the offer".into());
         }
-        let actual_hash = format!("{:x}", self.hasher.finalize());
+        let hasher = std::mem::take(&mut self.hasher);
+        let actual_hash = format!("{:x}", hasher.finalize());
         if actual_hash != self.expected_hash {
             let _ = fs::remove_file(&self.temporary_path).await;
             return Err("file SHA-256 verification failed".into());
@@ -101,7 +102,7 @@ impl IncomingTransfer {
     }
 
     pub async fn cancel(self) {
-        let _ = fs::remove_file(self.temporary_path).await;
+        let _ = fs::remove_file(&self.temporary_path).await;
     }
 }
 
@@ -136,12 +137,15 @@ pub async fn send_file(state: &State, device_id: &str, source: &Path) -> Result<
         std::process::id()
     );
     let decision = state.begin_outgoing_transfer(transfer_id.clone());
-    state.send_to_device(device_id, Packet::new("orbit.file.offer", serde_json::json!({
+    if let Err(error) = state.send_to_device(device_id, Packet::new("orbit.file.offer", serde_json::json!({
         "transferId": transfer_id,
         "name": name,
         "size": metadata.len(),
         "sha256": digest,
-    }))).await?;
+    }))).await {
+        state.resolve_outgoing_transfer(&transfer_id, false);
+        return Err(error);
+    }
 
     let accepted = match timeout(Duration::from_secs(60), decision).await {
         Ok(Ok(accepted)) => accepted,
