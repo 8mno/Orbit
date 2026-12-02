@@ -30,10 +30,13 @@ fn main() -> ExitCode {
             &format!("send-clipboard {id}"),
             "Clipboard queued for the paired device.",
         ),
-        ["notify", id, title, text @ ..] => command(
-            &format!("notify {id} {title} {}", text.join(" ")),
-            "Notification queued for the paired device.",
-        ),
+        ["notify", id, title, text @ ..] => {
+            let message = text.join(" ").replace('\n', " ").replace('\r', " ");
+            command(
+                &format!("notify {id} {title} {message}"),
+                "Notification queued for the paired device.",
+            )
+        },
         ["remote-enable"] => command(
             "remote-enable",
             "Remote input enabled until the daemon restarts.",
