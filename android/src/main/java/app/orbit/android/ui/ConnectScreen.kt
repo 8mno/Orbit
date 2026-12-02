@@ -1,5 +1,7 @@
 package app.orbit.android.ui
 
+import android.content.Intent
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -202,6 +204,13 @@ fun ConnectScreen(controller: LinkController) {
                     OutlinedButton(onClick = { controller.forget(current.peer.deviceId) }) { Text("Forget") }
                 }
             }
+        }
+
+        Panel("Notification sync") {
+            Muted("Forward phone notifications to your paired desktop. Android requires you to grant notification access explicitly.")
+            OutlinedButton(onClick = {
+                context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+            }) { Text("Manage notification access") }
         }
 
         remoteDeviceStatus?.let { status ->
