@@ -268,6 +268,7 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
         var pingSentAt = 0L
         var timer: Job? = null
         var telemetryJob: Job? = null
+        val remoteCommandTimes = java.util.ArrayDeque<Long>()
         var outgoingFile: OutgoingFile? = null
         var receivingFile: ReceivingFile? = null
 
@@ -364,14 +365,20 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
                                 )
                             }
                             "orbit.remote.command" -> {
-                                val service = OrbitRemoteControlService.instance
-                                val error = service?.executeRemoteCommand(packet.body)
-                                val ok = service != null && error == null
-                                mutableRemoteControlStatus.value = if (ok) {
-                                    "Remote action executed"
-                                } else {
-                                    error ?: "Enable Orbit remote input in Android Accessibility settings"
+                                val now = System.currentTimeMillis()
+                                while (remoteCommandTimes.peekFirst()?.let { now - it >= 1_000 } == true) {
+                                    remoteCommandTimes.removeFirst()
                                 }
+                                val rateLimited = remoteCommandTimes.size >= 30
+                                if (!rateLimited) remoteCommandTimes.addLast(now)
+                                val service = OrbitRemoteControlService.instance
+                                val error = when {
+                                    rateLimited -> "Remote command rate limit exceeded"
+                                    service == null -> "Enable Orbit remote input in Android Accessibility settings"
+                                    else -> service.executeRemoteCommand(packet.body)
+                                }
+                                val ok = !rateLimited && service != null && error == null
+                                mutableRemoteControlStatus.value = if (ok) "Remote action executed" else error.orEmpty()
                                 send(Packet.create("orbit.remote.result", JSONObject()
                                     .put("ok", ok)
                                     .put("reason", error ?: "")))
