@@ -2,8 +2,20 @@ use serde_json::Value;
 use tokio::process::Command;
 
 const ALLOWED_KEYS: &[&str] = &[
-    "Return", "Escape", "BackSpace", "Tab", "space", "Left", "Right", "Up", "Down",
-    "Home", "End", "Page_Up", "Page_Down", "Delete",
+    "Return",
+    "Escape",
+    "BackSpace",
+    "Tab",
+    "space",
+    "Left",
+    "Right",
+    "Up",
+    "Down",
+    "Home",
+    "End",
+    "Page_Up",
+    "Page_Down",
+    "Delete",
 ];
 
 pub async fn execute(body: &Value) -> Result<(), String> {
@@ -22,7 +34,73 @@ pub async fn execute(body: &Value) -> Result<(), String> {
 
 fn command_args(body: &Value) -> Result<Vec<String>, String> {
     let action = body["action"].as_str().ok_or("missing remote action")?;
-    let args: Vec<String> = match action {    Ok(args)
+    let args = match action {
+        "move" => {
+            let dx = body["dx"].as_i64().ok_or("invalid horizontal movement")?;
+            let dy = body["dy"].as_i64().ok_or("invalid vertical movement")?;
+            if !(-2000..=2000).contains(&dx) || !(-2000..=2000).contains(&dy) {
+                return Err("pointer movement is outside the allowed range".into());
+            }
+            vec![
+                "mousemove_relative".into(),
+                "--".into(),
+                dx.to_string(),
+                dy.to_string(),
+            ]
+        }
+        "click" => {
+            let button = body["button"].as_u64().ok_or("invalid mouse button")?;
+            if !(1..=3).contains(&button) {
+                return Err("only left, middle, and right mouse buttons are allowed".into());
+            }
+            vec!["click".into(), button.to_string()]
+        }
+        "scroll" => {
+            let direction = body["direction"].as_str().ok_or("missing scroll direction")?;
+            let button = match direction {
+                "up" => "4",
+                "down" => "5",
+                "left" => "6",
+                "right" => "7",
+                _ => return Err("invalid scroll direction".into()),
+            };
+            let amount = body["amount"].as_u64().unwrap_or(1);
+            if !(1..=10).contains(&amount) {
+                return Err("scroll amount must be between 1 and 10".into());
+            }
+            vec![
+                "click".into(),
+                "--repeat".into(),
+                amount.to_string(),
+                "--delay".into(),
+                "0".into(),
+                button.into(),
+            ]
+        }
+        "key" => {
+            let key = body["key"].as_str().ok_or("missing key name")?;
+            if !ALLOWED_KEYS.contains(&key) {
+                return Err("key is not in the remote-control allowlist".into());
+            }
+            vec!["key".into(), key.into()]
+        }
+        "type" => {
+            let text = body["text"].as_str().ok_or("missing text")?;
+            if text.is_empty() || text.len() > 512 {
+                return Err("typed text must be between 1 and 512 bytes".into());
+            }
+            vec![
+                "type".into(),
+                "--clearmodifiers".into(),
+                "--delay".into(),
+                "1".into(),
+                "--".into(),
+                text.into(),
+            ]
+        }
+        _ => return Err("unsupported remote action".into()),
+    };
+    Ok(args)
 }
 
 #[cfg(test)]
