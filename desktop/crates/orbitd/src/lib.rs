@@ -3,6 +3,7 @@
 pub mod control;
 pub mod peer;
 pub mod state;
+pub mod transfer;
 
 pub use peer::{handle_peer, BoxError};
 pub use state::State;
