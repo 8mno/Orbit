@@ -17,6 +17,21 @@ pub struct PendingPairing {
     pub code: String,
 }
 
+/// Latest privacy-conscious status report from an authenticated paired device.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeviceStatus {
+    pub device_id: String,
+    pub device_name: String,
+    pub platform: String,
+    pub os_version: String,
+    pub battery_percent: Option<u8>,
+    pub charging: Option<bool>,
+    pub storage_total_bytes: Option<u64>,
+    pub storage_free_bytes: Option<u64>,
+    pub updated_at: u64,
+}
+
 /// Reply of the daemon's control socket to the `status` command.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -27,6 +42,8 @@ pub struct StatusReply {
     pub protocol_version: u32,
     pub port: u16,
     pub paired: Vec<PairedDevice>,
+    #[serde(default)]
+    pub device_status: Vec<DeviceStatus>,
     #[serde(default)]
     pub pending: Option<PendingPairing>,
 }
