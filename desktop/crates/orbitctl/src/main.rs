@@ -57,7 +57,7 @@ fn main() -> ExitCode {
             "Remote swipe queued.",
         ),
         ["remote", id, "text", text @ ..] => {
-            let message = text.join(" ").replace('\n', " ").replace('\r', " ");
+            let message = text.join(" ").replace(['\n', '\r'], " ");
             command(
                 &format!("remote {id} text {message}"),
                 "Remote text queued.",
