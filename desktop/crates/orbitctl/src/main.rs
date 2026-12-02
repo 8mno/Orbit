@@ -34,7 +34,10 @@ fn main() -> ExitCode {
             &format!("notify {id} {title} {}", text.join(" ")),
             "Notification queued for the paired device.",
         ),
-        ["remote-enable"] => command("remote-enable", "Remote input enabled until the daemon restarts."),
+        ["remote-enable"] => command(
+            "remote-enable",
+            "Remote input enabled until the daemon restarts.",
+        ),
         ["remote-disable"] => command("remote-disable", "Remote input disabled."),
         ["remote", id, action] if action == "back" || action == "home" => {
             command(&format!("remote {id} {action}"), "Remote command queued.")
@@ -42,15 +45,18 @@ fn main() -> ExitCode {
         ["remote", id, "tap", x, y] => {
             command(&format!("remote {id} tap {x} {y}"), "Remote tap queued.")
         }
-        ["remote", id, "swipe", x1, y1, x2, y2] => {
-            command(&format!("remote {id} swipe {x1} {y1} {x2} {y2}"), "Remote swipe queued.")
-        }
-        ["remote", id, "swipe", x1, y1, x2, y2, duration] => {
-            command(&format!("remote {id} swipe {x1} {y1} {x2} {y2} {duration}"), "Remote swipe queued.")
-        }
-        ["remote", id, "text", text @ ..] => {
-            command(&format!("remote {id} text {}", text.join(" ")), "Remote text queued.")
-        },
+        ["remote", id, "swipe", x1, y1, x2, y2] => command(
+            &format!("remote {id} swipe {x1} {y1} {x2} {y2}"),
+            "Remote swipe queued.",
+        ),
+        ["remote", id, "swipe", x1, y1, x2, y2, duration] => command(
+            &format!("remote {id} swipe {x1} {y1} {x2} {y2} {duration}"),
+            "Remote swipe queued.",
+        ),
+        ["remote", id, "text", text @ ..] => command(
+            &format!("remote {id} text {}", text.join(" ")),
+            "Remote text queued.",
+        ),
         _ => {
             eprintln!("{USAGE}");
             return ExitCode::from(2);
@@ -108,7 +114,11 @@ fn status() -> Result<(), String> {
     println!("Protocol:     {}", status.protocol_version);
     println!(
         "Remote input: {}",
-        if status.remote_control_enabled { "enabled" } else { "disabled" }
+        if status.remote_control_enabled {
+            "enabled"
+        } else {
+            "disabled"
+        }
     );
     for device in &status.device_status {
         println!(
