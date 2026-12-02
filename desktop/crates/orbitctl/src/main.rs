@@ -4,7 +4,8 @@ use std::process::ExitCode;
 
 use orbit_core::{paths, StatusReply};
 
-const USAGE: &str = "usage: orbitctl status | accept | reject | unpair <device id> | send-file <device id> <path>";
+const USAGE: &str =
+    "usage: orbitctl status | accept | reject | unpair <device id> | send-file <device id> <path>";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
