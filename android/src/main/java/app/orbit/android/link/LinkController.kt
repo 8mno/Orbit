@@ -577,7 +577,7 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
                         is Command.SendNotification -> if (mutableState.value is LinkState.Connected) {
                             val packageName = event.command.packageName.take(256)
                             val title = event.command.title.take(512)
-                            val text = event.command.text.take(7 * 1024)
+                            val text = event.command.text.toByteArray(Charsets.UTF_8).take(7 * 1024).toByteArray().toString(Charsets.UTF_8)
                             if (packageName.isNotBlank() && (title.isNotBlank() || text.isNotBlank())) {
                                 send(Packet.create("orbit.notification.post", JSONObject()
                                     .put("packageName", packageName)
