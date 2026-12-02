@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use mdns_sd::{ServiceDaemon, ServiceInfo};
 
 use orbit_core::paths;
 use orbit_net::{tls, Identity, TrustStore};
@@ -50,6 +51,20 @@ async fn run() -> Result<(), BoxError> {
 
     let state = Arc::new(State::new(identity, device_name(), port, trust));
 
+    let mdns = ServiceDaemon::new()?;
+    let local_ip = local_ip_address::local_ip()?;
+    let instance = state.device_name.clone();
+    let host = format!("orbit-{}.local.", &state.identity.device_id()[..8]);
+    let service = ServiceInfo::new(
+        "_orbit._tcp.local.",
+        &instance,
+        &host,
+        local_ip,
+        port,
+        &[("protocol", "1")],
+    )?;
+    mdns.register(service)?;
+
     let listener = TcpListener::bind(("0.0.0.0", port)).await?;
     let socket_path = paths::control_socket_path();
     let _ = std::fs::remove_file(&socket_path);
@@ -97,5 +112,6 @@ async fn run() -> Result<(), BoxError> {
     }
 
     let _ = std::fs::remove_file(&socket_path);
+    let _ = mdns.shutdown();
     Ok(())
 }
