@@ -106,3 +106,11 @@ Record the source/destination sizes and SHA-256 values. Do not mark transfer as 
 9. Disable the AccessibilityService in Android settings and confirm desktop-originated commands fail safely.
 10. Restart the Linux daemon and confirm remote input returns to disabled.
 11. Verify no screen contents are captured or transmitted and no remote action works from an unpaired device.
+
+
+## Desktop-to-phone notifications
+
+1. Grant Orbit Android notification display permission.
+2. Run `orbitctl notify <device-id> "Orbit test" "Hello from Linux"`.
+3. Confirm Android displays the notification and that it is not forwarded back to Linux as a loop.
+4. Revoke Android notification permission and confirm Orbit reports the notification could not be displayed.
