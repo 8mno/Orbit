@@ -1,7 +1,9 @@
 use std::collections::HashMap;
 use std::sync::Mutex;
 
-use orbit_core::{Packet, PairedDevice, PendingPairing, StatusReply, PROTOCOL_VERSION};
+use orbit_core::{
+    DeviceStatus, Packet, PairedDevice, PendingPairing, StatusReply, PROTOCOL_VERSION,
+};
 use orbit_net::pairing::verification_code;
 use orbit_net::{Identity, TrustStore};
 use tokio::sync::{mpsc, oneshot};
@@ -25,6 +27,7 @@ pub struct State {
     connections: Mutex<HashMap<String, mpsc::Sender<Packet>>>,
     outgoing_transfers: Mutex<HashMap<String, (String, oneshot::Sender<bool>)>>,
     outgoing_results: Mutex<HashMap<String, (String, oneshot::Sender<bool>)>>,
+    device_status: Mutex<HashMap<String, DeviceStatus>>,
 }
 
 impl State {
@@ -38,6 +41,7 @@ impl State {
             connections: Mutex::new(HashMap::new()),
             outgoing_transfers: Mutex::new(HashMap::new()),
             outgoing_results: Mutex::new(HashMap::new()),
+            device_status: Mutex::new(HashMap::new()),
         }
     }
 
@@ -106,8 +110,16 @@ impl State {
         let removed = trust.remove(device_id);
         if removed {
             trust.save()?;
+            self.device_status.lock().unwrap().remove(device_id);
         }
         Ok(removed)
+    }
+
+    pub fn update_device_status(&self, status: DeviceStatus) {
+        self.device_status
+            .lock()
+            .unwrap()
+            .insert(status.device_id.clone(), status);
     }
 
     /// Registers the active authenticated session for a paired device.
@@ -217,6 +229,13 @@ impl State {
             protocol_version: PROTOCOL_VERSION,
             port: self.port,
             paired: self.trust.lock().unwrap().devices().to_vec(),
+            device_status: self
+                .device_status
+                .lock()
+                .unwrap()
+                .values()
+                .cloned()
+                .collect(),
             pending: self.pending_info(),
         }
     }

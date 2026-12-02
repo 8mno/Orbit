@@ -6,7 +6,7 @@ Target environment: Linux Mint 21.3 XFCE and Android 15. No accounts, cloud serv
 
 ## Current status
 
-**Phase 1 (secure connection and pairing), Phase 1d (desktop control window and Debian packaging), and Phase 2.1 (LAN discovery and Android connection service) are merged into `main`. Phase 2.2 (two-way file transfer) is under review in PR #6.**
+**Phase 1 (secure connection and pairing), Phase 1d (desktop control window and Debian packaging), and Phase 2.1 (LAN discovery and Android connection service) are merged into `main`. Phase 2.2 (two-way file transfer) is under review in PR #6. Phase 2.3 (clipboard sync, notifications, and device telemetry) is being implemented on a follow-up branch.**
 
 Implemented:
 - TLS 1.3 mutual authentication using per-device EC P-256 certificates.
@@ -20,7 +20,7 @@ Implemented:
 - Android connected-device foreground service and capped exponential-backoff reconnection.
 - Two-way file transfer implementation in PR #6: Android file picker and save prompt, desktop `orbitctl send-file`, 128 KiB chunks, 2 GiB cap, SHA-256 verification, and temporary-file cleanup.
 
-Clipboard sync, notification sync, battery/device telemetry, and remote control are not implemented yet.
+Remote control is not implemented yet. Clipboard, notification forwarding, and telemetry are still under review and must pass CI before they are considered shipped.
 
 Real-device Android/Linux interoperability, discovery over the owner's Wi-Fi, background survival on HiOS, and physical file-transfer behavior still require manual testing. Green CI is not a substitute for that acceptance test.
 
@@ -70,12 +70,14 @@ orbitctl accept
 orbitctl reject
 orbitctl unpair <device-id>
 orbitctl send-file <device-id> "/path/to/file"
+orbitctl send-clipboard <device-id>
+orbitctl notify <device-id> "Title" "Message"
 orbit-ui
 ```
 
 Orbit listens on TCP port `17160`. Pairing requires approval on both devices. Android discovery uses local DNS-SD/mDNS; if multicast is blocked by the router, the desktop can still be connected by entering its IP address manually.
 
-The file-transfer implementation in PR #6 saves phone-originated files to `~/Downloads/Orbit/`. Desktop-originated transfers require the phone user to approve the offer and choose a destination.
+The file-transfer implementation in PR #6 saves phone-originated files to `~/Downloads/Orbit/`. Desktop-originated transfers require the phone user to approve the offer and choose a destination. Clipboard transfers are user-triggered and limited to 128 KiB. Notification forwarding requires enabling Orbit in Android's Notification Access settings.
 
 ## Build Android
 

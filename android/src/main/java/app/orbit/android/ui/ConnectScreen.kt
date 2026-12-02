@@ -1,5 +1,8 @@
 package app.orbit.android.ui
 
+import android.Manifest
+import android.content.Intent
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -46,12 +49,15 @@ import app.orbit.android.ui.theme.OrbitColors
 fun ConnectScreen(controller: LinkController) {
     val state by controller.state.collectAsState()
     val incomingOffer by controller.incomingFileOffer.collectAsState()
+    val clipboardStatus by controller.clipboardStatus.collectAsState()
+    val remoteDeviceStatus by controller.remoteDeviceStatus.collectAsState()
     val sendFileLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         uri?.let(controller::sendFile)
     }
     val saveFileLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("*/*")) { uri ->
         if (uri != null) controller.acceptIncomingFile(uri) else controller.rejectIncomingFile()
     }
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
     val context = LocalContext.current
     val discovery = remember { DesktopDiscovery(context) }
     val discovered by discovery.devices.collectAsState()
@@ -84,6 +90,8 @@ fun ConnectScreen(controller: LinkController) {
                 result.isFailure -> Muted("Identity error: ${result.exceptionOrNull()?.message}")
                 else -> {
                     val own = result.getOrThrow()
+                    Field("Model", android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL)
+                    Field("OS", "Android " + android.os.Build.VERSION.RELEASE)
                     Field("Device ID", own.deviceId)
                     Field("Fingerprint", own.fingerprint.chunked(32).joinToString("\n"))
                 }
@@ -190,10 +198,36 @@ fun ConnectScreen(controller: LinkController) {
             is LinkState.Connected -> Panel("Paired with ${current.peer.deviceName}") {
                 PeerFields(current.peer)
                 current.lastPingMs?.let { Muted("Ping reply in $it ms") }
+                clipboardStatus?.let { Muted(it) }
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Button(onClick = { controller.ping() }) { Text("Ping") }
                     OutlinedButton(onClick = { sendFileLauncher.launch("*/*") }) { Text("Send file") }
+                    OutlinedButton(onClick = { controller.sendClipboard() }) { Text("Send clipboard") }
                     OutlinedButton(onClick = { controller.forget(current.peer.deviceId) }) { Text("Forget") }
+                }
+            }
+        }
+
+        Panel("Notification sync") {
+            Muted("Forward phone notifications to your paired desktop. Android requires you to grant notification access explicitly.")
+            OutlinedButton(onClick = {
+                context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+            }) { Text("Manage notification access") }
+            OutlinedButton(onClick = {
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }) { Text("Allow Orbit notifications on this phone") }
+        }
+
+        remoteDeviceStatus?.let { status ->
+            Panel("Desktop device information") {
+                Field("Device", status.deviceName)
+                Field("Platform", status.platform)
+                Field("OS", status.osVersion)
+                status.batteryPercent?.let { Field("Battery", "$it%" + (if (status.charging == true) " · Charging" else "")) }
+                if (status.storageTotalBytes != null && status.storageFreeBytes != null) {
+                    val used = (status.storageTotalBytes - status.storageFreeBytes).coerceAtLeast(0) / (1024 * 1024 * 1024)
+                    val total = status.storageTotalBytes / (1024 * 1024 * 1024)
+                    Field("Storage", "$used GB used / $total GB")
                 }
             }
         }

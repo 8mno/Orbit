@@ -1,9 +1,19 @@
 package app.orbit.android.link
 
+import android.Manifest
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
+import android.content.IntentFilter
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.os.BatteryManager
+import android.os.Environment
+import android.os.StatFs
 import android.util.Base64
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
@@ -28,6 +38,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -48,6 +59,17 @@ sealed interface LinkState {
 }
 
 data class IncomingFileOffer(val transferId: String, val name: String, val size: Long, val sha256: String)
+data class RemoteDeviceStatus(
+    val deviceId: String,
+    val deviceName: String,
+    val platform: String,
+    val osVersion: String,
+    val batteryPercent: Int?,
+    val charging: Boolean?,
+    val storageTotalBytes: Long?,
+    val storageFreeBytes: Long?,
+    val updatedAt: Long,
+)
 private data class OutgoingFile(val transferId: String, val uri: Uri, val name: String, val size: Long, val sha256: String)
 private data class ReceivingFile(
     val offer: IncomingFileOffer,
@@ -58,6 +80,7 @@ private data class ReceivingFile(
 )
 private const val MAX_TRANSFER_SIZE = 2L * 1024 * 1024 * 1024
 private const val FILE_CHUNK_SIZE = 128 * 1024
+private const val MAX_CLIPBOARD_BYTES = 128 * 1024
 
 private sealed interface Command {
     data object RequestPairing : Command
@@ -69,6 +92,8 @@ private sealed interface Command {
     data class SendFile(val uri: Uri) : Command
     data class AcceptIncomingFile(val uri: Uri) : Command
     data object RejectIncomingFile : Command
+    data object SendClipboard : Command
+    data class SendNotification(val packageName: String, val title: String, val text: String, val postedAt: Long) : Command
     data class FileSendFailed(val transferId: String) : Command
 }
 
@@ -92,6 +117,10 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
     val state: StateFlow<LinkState> = mutableState.asStateFlow()
     private val mutableIncomingFileOffer = MutableStateFlow<IncomingFileOffer?>(null)
     val incomingFileOffer: StateFlow<IncomingFileOffer?> = mutableIncomingFileOffer.asStateFlow()
+    private val mutableClipboardStatus = MutableStateFlow<String?>(null)
+    val clipboardStatus: StateFlow<String?> = mutableClipboardStatus.asStateFlow()
+    private val mutableRemoteDeviceStatus = MutableStateFlow<RemoteDeviceStatus?>(null)
+    val remoteDeviceStatus: StateFlow<RemoteDeviceStatus?> = mutableRemoteDeviceStatus.asStateFlow()
 
     val lastHost: String get() = prefs.getString("host", "") ?: ""
     val lastPort: String get() = prefs.getString("port", "17160") ?: "17160"
@@ -142,6 +171,9 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
     fun sendFile(uri: Uri) = post(Command.SendFile(uri))
     fun acceptIncomingFile(uri: Uri) = post(Command.AcceptIncomingFile(uri))
     fun rejectIncomingFile() = post(Command.RejectIncomingFile)
+    fun sendClipboard() = post(Command.SendClipboard)
+    fun sendNotification(packageName: String, title: String, text: String, postedAt: Long) =
+        post(Command.SendNotification(packageName, title, text, postedAt))
 
     fun disconnect() {
         reconnectRequested = false
@@ -223,6 +255,7 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
         var code = ""
         var pingSentAt = 0L
         var timer: Job? = null
+        var telemetryJob: Job? = null
         var outgoingFile: OutgoingFile? = null
         var receivingFile: ReceivingFile? = null
 
@@ -231,11 +264,32 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
 
         suspend fun send(packet: Packet) = withContext(Dispatchers.IO) { session.send(packet) }
 
-        fun finishIfBothAccepted() {
+        suspend fun sendDeviceStatus() {
+            send(Packet.create("orbit.device.status", localDeviceStatus(identity)))
+        }
+
+        fun startTelemetry() {
+            if (telemetryJob != null) return
+            telemetryJob = scope.launch {
+                while (isActive) {
+                    delay(60_000)
+                    if (mutableState.value is LinkState.Connected) sendDeviceStatus()
+                }
+            }
+        }
+
+        suspend fun finishIfBothAccepted() {
             if (!youAccepted || !peerAccepted) return
             trust.add(PairedDesktop(peer.deviceId, peer.deviceName, peer.fingerprint))
             timer?.cancel()
             mutableState.value = LinkState.Connected(peer, null)
+            sendDeviceStatus()
+            startTelemetry()
+        }
+
+        if (mutableState.value is LinkState.Connected) {
+            sendDeviceStatus()
+            startTelemetry()
         }
 
         try {
@@ -278,6 +332,52 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
                                 if (current is LinkState.Connected && pingSentAt > 0) {
                                     mutableState.value =
                                         LinkState.Connected(current.peer, System.currentTimeMillis() - pingSentAt)
+                                }
+                            }
+                            "orbit.device.status" -> {
+                                val battery = packet.body.optInt("batteryPercent", -1).takeIf { it in 0..100 }
+                                val charging = if (packet.body.isNull("charging")) null else packet.body.optBoolean("charging")
+                                val total = packet.body.optLong("storageTotalBytes", -1).takeIf { it >= 0 }
+                                val free = packet.body.optLong("storageFreeBytes", -1).takeIf { it >= 0 }
+                                mutableRemoteDeviceStatus.value = RemoteDeviceStatus(
+                                    deviceId = packet.body.optString("deviceId"),
+                                    deviceName = packet.body.optString("deviceName"),
+                                    platform = packet.body.optString("platform"),
+                                    osVersion = packet.body.optString("osVersion"),
+                                    batteryPercent = battery,
+                                    charging = charging,
+                                    storageTotalBytes = total,
+                                    storageFreeBytes = free,
+                                    updatedAt = packet.body.optLong("updatedAt"),
+                                )
+                            }
+                            "orbit.notification.display" -> {
+                                val title = packet.body.optString("title").take(512)
+                                val text = packet.body.optString("text").take(8 * 1024)
+                                val ok = showForwardedNotification(title, text)
+                                send(Packet.create("orbit.notification.result", JSONObject()
+                                    .put("ok", ok)
+                                    .put("reason", if (ok) "" else "Notification permission is not granted")))
+                            }
+                            "orbit.clipboard.update" -> {
+                                val text = packet.body.optString("text")
+                                if (text.toByteArray(Charsets.UTF_8).size <= MAX_CLIPBOARD_BYTES) {
+                                    val manager = appContext.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                    manager.setPrimaryClip(ClipData.newPlainText("Orbit", text))
+                                    mutableClipboardStatus.value = "Clipboard received from desktop"
+                                    send(Packet.create("orbit.clipboard.result", JSONObject().put("ok", true)))
+                                } else {
+                                    mutableClipboardStatus.value = "Desktop clipboard is too large"
+                                    send(Packet.create("orbit.clipboard.result", JSONObject()
+                                        .put("ok", false)
+                                        .put("reason", "Clipboard exceeds 128 KiB")))
+                                }
+                            }
+                            "orbit.clipboard.result" -> {
+                                mutableClipboardStatus.value = if (packet.body.optBoolean("ok")) {
+                                    "Clipboard sent to desktop"
+                                } else {
+                                    packet.body.optString("reason", "Clipboard sync failed")
                                 }
                             }
                             "orbit.file.offer" -> {
@@ -486,6 +586,32 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
                                 mutableIncomingFileOffer.value = null
                             }
                         }
+                        is Command.SendNotification -> if (mutableState.value is LinkState.Connected) {
+                            val packageName = event.command.packageName.take(256)
+                            val title = event.command.title.take(512)
+                            val text = event.command.text.toByteArray(Charsets.UTF_8).take(7 * 1024).toByteArray().toString(Charsets.UTF_8)
+                            if (packageName.isNotBlank() && (title.isNotBlank() || text.isNotBlank())) {
+                                send(Packet.create("orbit.notification.post", JSONObject()
+                                    .put("packageName", packageName)
+                                    .put("title", title)
+                                    .put("text", text)
+                                    .put("postedAt", event.command.postedAt)))
+                            }
+                        }
+
+                        Command.SendClipboard -> if (mutableState.value is LinkState.Connected) {
+                            val manager = appContext.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                            val text = manager.primaryClip?.takeIf { it.itemCount > 0 }
+                                ?.getItemAt(0)?.coerceToText(appContext)?.toString()
+                            if (text == null) {
+                                mutableClipboardStatus.value = "Clipboard is empty"
+                            } else if (text.toByteArray(Charsets.UTF_8).size > MAX_CLIPBOARD_BYTES) {
+                                mutableClipboardStatus.value = "Clipboard exceeds the 128 KiB limit"
+                            } else {
+                                send(Packet.create("orbit.clipboard.set", JSONObject().put("text", text)))
+                                mutableClipboardStatus.value = "Sending clipboard…"
+                            }
+                        }
 
                         is Command.FileSendFailed -> {
                             if (outgoingFile?.transferId == event.command.transferId) outgoingFile = null
@@ -497,6 +623,7 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
             fail("Connection error: ${describe(e)}")
         } finally {
             timer?.cancel()
+            telemetryJob?.cancel()
             receivingFile?.let {
                 runCatching { it.output.close() }
                 discardPartialFile(it.uri)
@@ -505,6 +632,61 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
             mutableIncomingFileOffer.value = null
             outgoingFile = null
         }
+    }
+
+    private fun showForwardedNotification(title: String, text: String): Boolean {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            appContext.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            return false
+        }
+        val manager = appContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val channelId = "orbit-forwarded"
+        if (Build.VERSION.SDK_INT >= 26) {
+            manager.createNotificationChannel(
+                NotificationChannel(channelId, "Orbit notifications", NotificationManager.IMPORTANCE_DEFAULT)
+            )
+        }
+        val builder = if (Build.VERSION.SDK_INT >= 26) {
+            Notification.Builder(appContext, channelId)
+        } else {
+            Notification.Builder(appContext)
+        }
+        val notification = builder
+            .setSmallIcon(appContext.applicationInfo.icon)
+            .setContentTitle(title.ifBlank { "Notification from desktop" })
+            .setContentText(text)
+            .setStyle(Notification.BigTextStyle().bigText(text))
+            .setAutoCancel(true)
+            .build()
+        manager.notify(System.nanoTime().toInt(), notification)
+        return true
+    }
+
+    private fun localDeviceStatus(identity: Identity): JSONObject {
+        val batteryManager = appContext.getSystemService(Context.BATTERY_SERVICE) as BatteryManager
+        val battery = batteryManager.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+        val batteryIntent = appContext.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        val batteryState = batteryIntent?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
+        val charging = when (batteryState) {
+            BatteryManager.BATTERY_STATUS_CHARGING, BatteryManager.BATTERY_STATUS_FULL -> true
+            BatteryManager.BATTERY_STATUS_DISCHARGING, BatteryManager.BATTERY_STATUS_NOT_CHARGING -> false
+            else -> null
+        }
+        val storage = StatFs(Environment.getDataDirectory().path)
+        val batteryValue: Any = if (battery in 0..100) battery else JSONObject.NULL
+        val chargingValue: Any = charging ?: JSONObject.NULL
+        return JSONObject()
+            .put("deviceId", identity.deviceId)
+            .put("deviceName", (Build.MANUFACTURER + " " + Build.MODEL).trim())
+            .put("platform", "Android")
+            .put("osVersion", "Android " + Build.VERSION.RELEASE)
+            .put("batteryPercent", batteryValue)
+            .put("charging", chargingValue)
+            .put("storageTotalBytes", storage.totalBytes)
+            .put("storageFreeBytes", storage.availableBytes)
+            .put("updatedAt", System.currentTimeMillis())
     }
 
     private fun discardPartialFile(uri: Uri) {

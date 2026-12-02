@@ -64,3 +64,38 @@ For each step, record Pass / Fail / Not tested, Android build number, Linux kern
 9. Repeat with insufficient phone storage and insufficient desktop storage if practical.
 
 Record the source/destination sizes and SHA-256 values. Do not mark transfer as verified solely because the UI reported completion.
+
+
+## Clipboard synchronization (Phase 2.3)
+
+1. On Android, copy a short text string and use Orbit's Send clipboard action.
+2. Confirm Linux Mint's clipboard contains the exact text.
+3. On Linux, copy a different string and run `orbitctl send-clipboard <device-id>`.
+4. Confirm Android's clipboard contains the desktop text.
+5. Try empty and greater-than-128-KiB clipboard content; confirm the UI/CLI reports a clear error and does not truncate silently.
+6. Confirm clipboard content is not sent until the user explicitly requests it.
+
+## Notification forwarding (Phase 2.3)
+
+1. Open Orbit's Notification sync panel and enable Notification Access in Android settings.
+2. Generate a notification from another app.
+3. Confirm Linux Mint shows it through the desktop notification daemon.
+4. Disable Notification Access and confirm new notifications stop forwarding.
+5. Confirm Orbit's own foreground-service notification is not forwarded back to the desktop.
+
+## Device telemetry (Phase 2.3)
+
+1. Connect and pair the phone.
+2. Run `orbitctl status` on Linux and inspect the device status entry.
+3. Compare phone model, Android version, battery percentage, charging state, and storage totals with Android Settings.
+4. Wait at least one minute and confirm the update timestamp advances.
+5. Confirm the Android screen shows desktop OS information and optional desktop battery status.
+6. Disconnect and confirm the last report remains timestamped rather than being presented as live.
+
+
+## Desktop-to-phone notifications
+
+1. Grant Orbit Android notification display permission.
+2. Run `orbitctl notify <device-id> "Orbit test" "Hello from Linux"`.
+3. Confirm Android displays the notification and that it is not forwarded back to Linux as a loop.
+4. Revoke Android notification permission and confirm Orbit reports the notification could not be displayed.

@@ -129,3 +129,16 @@ Implemented in open PR #6 on `feature/orbit-phase-2-file-transfer-v2`:
 See `docs/FILE_TRANSFER_PROTOCOL.md` for the packet contract and acceptance cases.
 
 Physical large-file testing, SAF provider compatibility, disk-full behavior, and interrupted-transfer behavior remain to be validated on the owner's actual devices.
+
+
+## Phase 2.3 (follow-up branch): clipboard, notifications, and device telemetry
+
+Implemented on `feature/orbit-phase-2-clipboard-telemetry`, pending CI and review:
+- Clipboard sync is explicitly user-triggered from Android or Linux CLI; no background clipboard scraping. Text is limited to 128 KiB. Android uses `ClipboardManager`; Linux Mint XFCE uses `xclip`. CLI: `orbitctl send-clipboard <device-id>`.
+- Android notification forwarding uses a dedicated `NotificationListenerService`. The user must explicitly enable Orbit under Android Notification Access settings. Notifications are forwarded only to the paired desktop; the desktop displays them with `notify-send`. No notification contents are persisted by Orbit.
+- Android sends model, Android version, battery percentage/charging state, storage total/free, and update time on connection and once per minute while connected.
+- Desktop sends Linux platform, distribution name, optional battery percentage/charging state, and update time to Android. The desktop control status JSON includes the latest phone telemetry.
+
+The Debian package adds `xclip` and `libnotify-bin` as runtime dependencies. Clipboard and notification payloads use fixed-size limits and subprocess argument arrays (no shell interpolation).
+
+Remote control remains the final major feature and is not implemented yet. It will require explicit desktop opt-in and Android Accessibility permission, with a narrow command allowlist and a visible active-session indicator.

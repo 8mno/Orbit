@@ -159,6 +159,10 @@ async fn pairing_then_reconnect_then_unpair() {
     phone
         .send("orbit.pair", json!({ "action": "accept" }))
         .await;
+    let status_packet = phone.recv().await;
+    assert_eq!(status_packet.kind, "orbit.device.status");
+    assert_eq!(status_packet.body["deviceId"], state.identity.device_id());
+
     phone.send("orbit.ping", json!({ "n": 1 })).await;
     let pong = phone.recv().await;
     assert_eq!(pong.kind, "orbit.ping");
@@ -183,6 +187,8 @@ async fn pairing_then_reconnect_then_unpair() {
 
     let (mut again, hello) = Phone::connect(addr, &phone_id).await;
     assert_eq!(hello.body["paired"], true);
+    let status_packet = again.recv().await;
+    assert_eq!(status_packet.kind, "orbit.device.status");
     again.send("orbit.ping", json!({ "n": 2 })).await;
     assert_eq!(again.recv().await.body["n"], 2);
     drop(again);
