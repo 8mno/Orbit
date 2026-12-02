@@ -177,6 +177,9 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
 
     fun sendRemoteScroll(direction: String, amount: Int = 1) =
         post(Command.SendRemoteInput(JSONObject().put("action", "scroll").put("direction", direction).put("amount", amount)))
+
+    fun sendRemoteText(text: String) =
+        post(Command.SendRemoteInput(JSONObject().put("action", "type").put("text", text)))
     fun sendNotification(packageName: String, title: String, text: String, postedAt: Long) =
         post(Command.SendNotification(packageName, title, text, postedAt))
 
