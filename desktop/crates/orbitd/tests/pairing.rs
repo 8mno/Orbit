@@ -166,10 +166,13 @@ async fn pairing_then_reconnect_then_unpair() {
     assert!(state.is_trusted(&phone_id.fingerprint()));
     assert!(state.pending_info().is_none());
 
-    state.send_to_device(
-        &phone_id.device_id(),
-        Packet::new("orbit.ping", json!({ "fromDesktop": true })),
-    ).await.unwrap();
+    state
+        .send_to_device(
+            &phone_id.device_id(),
+            Packet::new("orbit.ping", json!({ "fromDesktop": true })),
+        )
+        .await
+        .unwrap();
     let desktop_packet = phone.recv().await;
     assert_eq!(desktop_packet.kind, "orbit.ping");
     assert_eq!(desktop_packet.body["fromDesktop"], true);
