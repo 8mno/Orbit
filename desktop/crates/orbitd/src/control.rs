@@ -57,6 +57,14 @@ pub fn execute(state: &State, command: &str) -> String {
         }
         (Some("accept"), None, None) => answer(state.decide(true)),
         (Some("reject"), None, None) => answer(state.decide(false)),
+        (Some("remote-enable"), None, None) => {
+            state.set_remote_control_enabled(true);
+            ok()
+        }
+        (Some("remote-disable"), None, None) => {
+            state.set_remote_control_enabled(false);
+            ok()
+        }
         (Some("unpair"), Some(id), None) => match state.unpair(id) {
             Ok(true) => ok(),
             Ok(false) => error("no paired device with that id"),
