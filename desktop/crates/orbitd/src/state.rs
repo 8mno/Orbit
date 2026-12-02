@@ -111,12 +111,12 @@ impl State {
     }
 
     /// Registers the active authenticated session for a paired device.
-    pub fn register_connection(&self, device_id: String, sender: mpsc::UnboundedSender<Packet>) {
+    pub fn register_connection(&self, device_id: String, sender: mpsc::Sender<Packet>) {
         self.connections.lock().unwrap().insert(device_id, sender);
     }
 
     /// Removes a session only if it is still the current session for that device.
-    pub fn unregister_connection(&self, device_id: &str, sender: &mpsc::UnboundedSender<Packet>) {
+    pub fn unregister_connection(&self, device_id: &str, sender: &mpsc::Sender<Packet>) {
         let mut connections = self.connections.lock().unwrap();
         if connections.get(device_id).is_some_and(|current| current.same_channel(sender)) {
             connections.remove(device_id);
