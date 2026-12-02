@@ -166,6 +166,10 @@ async fn pairing_then_reconnect_then_unpair() {
     assert!(state.is_trusted(&phone_id.fingerprint()));
     assert!(state.pending_info().is_none());
 
+    let status_packet = phone.recv().await;
+    assert_eq!(status_packet.kind, "orbit.device.status");
+    assert_eq!(status_packet.body["deviceId"], state.identity.device_id());
+
     state
         .send_to_device(
             &phone_id.device_id(),
