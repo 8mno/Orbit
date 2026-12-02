@@ -89,6 +89,7 @@ private sealed interface Command {
     data class AcceptIncomingFile(val uri: Uri) : Command
     data object RejectIncomingFile : Command
     data object SendClipboard : Command
+    data class SendNotification(val packageName: String, val title: String, val text: String, val postedAt: Long) : Command
     data class FileSendFailed(val transferId: String) : Command
 }
 
@@ -167,6 +168,8 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
     fun acceptIncomingFile(uri: Uri) = post(Command.AcceptIncomingFile(uri))
     fun rejectIncomingFile() = post(Command.RejectIncomingFile)
     fun sendClipboard() = post(Command.SendClipboard)
+    fun sendNotification(packageName: String, title: String, text: String, postedAt: Long) =
+        post(Command.SendNotification(packageName, title, text, postedAt))
 
     fun disconnect() {
         reconnectRequested = false
@@ -571,6 +574,19 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
                                 mutableIncomingFileOffer.value = null
                             }
                         }
+                        is Command.SendNotification -> if (mutableState.value is LinkState.Connected) {
+                            val packageName = event.command.packageName.take(256)
+                            val title = event.command.title.take(512)
+                            val text = event.command.text.take(7 * 1024)
+                            if (packageName.isNotBlank() && (title.isNotBlank() || text.isNotBlank())) {
+                                send(Packet.create("orbit.notification.post", JSONObject()
+                                    .put("packageName", packageName)
+                                    .put("title", title)
+                                    .put("text", text)
+                                    .put("postedAt", event.command.postedAt)))
+                            }
+                        }
+
                         Command.SendClipboard -> if (mutableState.value is LinkState.Connected) {
                             val manager = appContext.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                             val text = manager.primaryClip?.takeIf { it.itemCount > 0 }
