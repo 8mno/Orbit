@@ -248,6 +248,7 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
         var code = ""
         var pingSentAt = 0L
         var timer: Job? = null
+        var telemetryJob: Job? = null
         var outgoingFile: OutgoingFile? = null
         var receivingFile: ReceivingFile? = null
 
@@ -256,11 +257,26 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
 
         suspend fun send(packet: Packet) = withContext(Dispatchers.IO) { session.send(packet) }
 
-        fun finishIfBothAccepted() {
+        suspend fun sendDeviceStatus() {
+            send(Packet.create("orbit.device.status", localDeviceStatus(identity)))
+        }
+
+        suspend fun finishIfBothAccepted() {
             if (!youAccepted || !peerAccepted) return
             trust.add(PairedDesktop(peer.deviceId, peer.deviceName, peer.fingerprint))
             timer?.cancel()
             mutableState.value = LinkState.Connected(peer, null)
+            sendDeviceStatus()
+        }
+
+        if (mutableState.value is LinkState.Connected) {
+            sendDeviceStatus()
+            telemetryJob = scope.launch {
+                while (isActive) {
+                    delay(60_000)
+                    if (mutableState.value is LinkState.Connected) sendDeviceStatus()
+                }
+            }
         }
 
         try {
@@ -556,6 +572,7 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
             fail("Connection error: ${describe(e)}")
         } finally {
             timer?.cancel()
+            telemetryJob?.cancel()
             receivingFile?.let {
                 runCatching { it.output.close() }
                 discardPartialFile(it.uri)
