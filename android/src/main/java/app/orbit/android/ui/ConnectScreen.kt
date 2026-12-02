@@ -76,6 +76,7 @@ fun ConnectScreen(controller: LinkController) {
     var identity by remember { mutableStateOf<Result<Identity>?>(null) }
     var host by rememberSaveable { mutableStateOf(controller.lastHost) }
     var port by rememberSaveable { mutableStateOf(controller.lastPort) }
+    var remoteText by rememberSaveable { mutableStateOf("") }
 
     LaunchedEffect(Unit) {
         identity = controller.identity()
@@ -257,6 +258,20 @@ fun ConnectScreen(controller: LinkController) {
                 OutlinedButton(onClick = { controller.sendRemoteScroll("up", 2) }) { Text("Scroll up") }
                 OutlinedButton(onClick = { controller.sendRemoteScroll("down", 2) }) { Text("Scroll down") }
             }
+            OutlinedTextField(
+                value = remoteText,
+                onValueChange = { remoteText = it.take(512) },
+                label = { Text("Type on desktop") },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+            )
+            OutlinedButton(
+                enabled = remoteText.isNotEmpty(),
+                onClick = {
+                    controller.sendRemoteText(remoteText)
+                    remoteText = ""
+                },
+            ) { Text("Send text") }
             remoteControlStatus?.let { Muted(it) }
         }
 
