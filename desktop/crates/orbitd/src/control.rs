@@ -59,18 +59,31 @@ pub async fn handle_control(state: Arc<State>, mut stream: UnixStream) -> Result
             }
             "swipe" => {
                 let mut coordinates = remainder.split_whitespace();
-                match (
-                    coordinates.next().and_then(|v| v.parse::<i32>().ok()),
-                    coordinates.next().and_then(|v| v.parse::<i32>().ok()),
-                    coordinates.next().and_then(|v| v.parse::<i32>().ok()),
-                    coordinates.next().and_then(|v| v.parse::<i32>().ok()),
-                    coordinates.next().and_then(|v| v.parse::<u64>().ok()).or(Some(300)),
-                    coordinates.next(),
-                ) {
-                    (Some(x1), Some(y1), Some(x2), Some(y2), Some(duration), None) => {
-                        Some(json!({ "action": "swipe", "x1": x1, "y1": y1, "x2": x2, "y2": y2, "duration": duration }))
+                let x1 = coordinates.next().and_then(|v| v.parse::<i32>().ok());
+                let y1 = coordinates.next().and_then(|v| v.parse::<i32>().ok());
+                let x2 = coordinates.next().and_then(|v| v.parse::<i32>().ok());
+                let y2 = coordinates.next().and_then(|v| v.parse::<i32>().ok());
+                let duration_text = coordinates.next();
+                let duration = match duration_text {
+                    Some(value) => value.parse::<u64>().ok(),
+                    None => Some(300),
+                };
+                if coordinates.next().is_none() {
+                    match (x1, y1, x2, y2, duration) {
+                        (Some(x1), Some(y1), Some(x2), Some(y2), Some(duration)) => {
+                            Some(json!({
+                                "action": "swipe",
+                                "x1": x1,
+                                "y1": y1,
+                                "x2": x2,
+                                "y2": y2,
+                                "duration": duration,
+                            }))
+                        }
+                        _ => None,
                     }
-                    _ => None,
+                } else {
+                    None
                 }
             }
             "text" if !remainder.is_empty() && remainder.len() <= 512 => {
