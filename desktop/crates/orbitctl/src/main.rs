@@ -5,7 +5,7 @@ use std::process::ExitCode;
 use orbit_core::{paths, StatusReply};
 
 const USAGE: &str =
-    "usage: orbitctl status | accept | reject | unpair <device id> | send-file <device id> <path> | send-clipboard <device id>";
+    "usage: orbitctl status | accept | reject | unpair <device id> | send-file <device id> <path> | send-clipboard <device id> | notify <device-id> <title> <message> | remote-enable | remote-disable | remote <device-id> back|home|tap <x> <y>|swipe <x1> <y1> <x2> <y2> [duration]|text <text>";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -33,6 +33,29 @@ fn main() -> ExitCode {
         ["notify", id, title, text @ ..] => command(
             &format!("notify {id} {title} {}", text.join(" ")),
             "Notification queued for the paired device.",
+        ),
+        ["remote-enable"] => command(
+            "remote-enable",
+            "Remote input enabled until the daemon restarts.",
+        ),
+        ["remote-disable"] => command("remote-disable", "Remote input disabled."),
+        ["remote", id, action] if *action == "back" || *action == "home" => {
+            command(&format!("remote {id} {action}"), "Remote command queued.")
+        }
+        ["remote", id, "tap", x, y] => {
+            command(&format!("remote {id} tap {x} {y}"), "Remote tap queued.")
+        }
+        ["remote", id, "swipe", x1, y1, x2, y2] => command(
+            &format!("remote {id} swipe {x1} {y1} {x2} {y2}"),
+            "Remote swipe queued.",
+        ),
+        ["remote", id, "swipe", x1, y1, x2, y2, duration] => command(
+            &format!("remote {id} swipe {x1} {y1} {x2} {y2} {duration}"),
+            "Remote swipe queued.",
+        ),
+        ["remote", id, "text", text @ ..] => command(
+            &format!("remote {id} text {}", text.join(" ")),
+            "Remote text queued.",
         ),
         _ => {
             eprintln!("{USAGE}");
@@ -89,6 +112,26 @@ fn status() -> Result<(), String> {
     println!("Fingerprint:  {}", status.fingerprint);
     println!("Port:         {}", status.port);
     println!("Protocol:     {}", status.protocol_version);
+    println!(
+        "Remote input: {}",
+        if status.remote_control_enabled {
+            "enabled"
+        } else {
+            "disabled"
+        }
+    );
+    for device in &status.device_status {
+        println!(
+            "Status:       {} · {} · {}",
+            device.device_name, device.platform, device.os_version
+        );
+        if let Some(battery) = device.battery_percent {
+            println!("Battery:      {battery}%");
+        }
+        if let (Some(total), Some(free)) = (device.storage_total_bytes, device.storage_free_bytes) {
+            println!("Storage:      {} / {} bytes free", free, total);
+        }
+    }
     if status.paired.is_empty() {
         println!("Paired:       none");
     } else {
