@@ -1,7 +1,9 @@
 use std::collections::HashMap;
 use std::sync::Mutex;
 
-use orbit_core::{DeviceStatus, Packet, PairedDevice, PendingPairing, StatusReply, PROTOCOL_VERSION};
+use orbit_core::{
+    DeviceStatus, Packet, PairedDevice, PendingPairing, StatusReply, PROTOCOL_VERSION,
+};
 use orbit_net::pairing::verification_code;
 use orbit_net::{Identity, TrustStore};
 use tokio::sync::{mpsc, oneshot};
@@ -227,7 +229,13 @@ impl State {
             protocol_version: PROTOCOL_VERSION,
             port: self.port,
             paired: self.trust.lock().unwrap().devices().to_vec(),
-            device_status: self.device_status.lock().unwrap().values().cloned().collect(),
+            device_status: self
+                .device_status
+                .lock()
+                .unwrap()
+                .values()
+                .cloned()
+                .collect(),
             pending: self.pending_info(),
         }
     }
