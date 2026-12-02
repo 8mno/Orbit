@@ -225,7 +225,9 @@ pub async fn send_file(state: &State, device_id: &str, source: &Path) -> Result<
         let mut offset = 0u64;
         loop {
             let count = file.read(&mut buffer).await.map_err(|e| e.to_string())?;
-            if count == 0 { break; }
+            if count == 0 {
+                break;
+            }
             let encoded = STANDARD.encode(&buffer[..count]);
             state
                 .send_to_device(
@@ -366,17 +368,30 @@ mod tests {
 
     #[tokio::test]
     async fn incoming_transfer_checks_offsets_and_sha256_before_commit() {
-        let directory = PathBuf::from(std::env::temp_dir()).join(format!("orbit-transfer-test-{}", std::process::id()));
+        let directory = PathBuf::from(std::env::temp_dir())
+            .join(format!("orbit-transfer-test-{}", std::process::id()));
         let _ = tokio::fs::remove_dir_all(&directory).await;
         tokio::fs::create_dir_all(&directory).await.unwrap();
         let bytes = b"Orbit transfer integrity test";
         let digest = format!("{:x}", Sha256::digest(bytes));
         let mut transfer = IncomingTransfer::create_in(
-            &directory, "test-1", "../safe.txt", bytes.len() as u64, &digest,
-        ).await.unwrap();
+            &directory,
+            "test-1",
+            "../safe.txt",
+            bytes.len() as u64,
+            &digest,
+        )
+        .await
+        .unwrap();
 
-        assert!(transfer.write_chunk(1, &STANDARD.encode(bytes)).await.is_err());
-        transfer.write_chunk(0, &STANDARD.encode(bytes)).await.unwrap();
+        assert!(transfer
+            .write_chunk(1, &STANDARD.encode(bytes))
+            .await
+            .is_err());
+        transfer
+            .write_chunk(0, &STANDARD.encode(bytes))
+            .await
+            .unwrap();
         let destination = transfer.finish().await.unwrap();
         assert_eq!(destination.file_name().unwrap(), "safe.txt");
         assert_eq!(tokio::fs::read(&destination).await.unwrap(), bytes);
@@ -385,14 +400,24 @@ mod tests {
 
     #[tokio::test]
     async fn incoming_transfer_rejects_a_bad_digest() {
-        let directory = PathBuf::from(std::env::temp_dir()).join(format!("orbit-transfer-bad-hash-{}", std::process::id()));
+        let directory = PathBuf::from(std::env::temp_dir())
+            .join(format!("orbit-transfer-bad-hash-{}", std::process::id()));
         let _ = tokio::fs::remove_dir_all(&directory).await;
         tokio::fs::create_dir_all(&directory).await.unwrap();
         let bytes = b"not the expected digest";
         let mut transfer = IncomingTransfer::create_in(
-            &directory, "test-2", "bad.txt", bytes.len() as u64, &"0".repeat(64),
-        ).await.unwrap();
-        transfer.write_chunk(0, &STANDARD.encode(bytes)).await.unwrap();
+            &directory,
+            "test-2",
+            "bad.txt",
+            bytes.len() as u64,
+            &"0".repeat(64),
+        )
+        .await
+        .unwrap();
+        transfer
+            .write_chunk(0, &STANDARD.encode(bytes))
+            .await
+            .unwrap();
         assert!(transfer.finish().await.is_err());
         assert!(std::fs::read_dir(&directory).unwrap().next().is_none());
         tokio::fs::remove_dir_all(&directory).await.unwrap();
