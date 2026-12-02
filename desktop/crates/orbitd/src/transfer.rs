@@ -212,6 +212,15 @@ pub async fn send_file(state: &State, device_id: &str, source: &Path) -> Result<
         }
         Err(_) => {
             state.resolve_outgoing_transfer(&transfer_id, false);
+            let _ = state
+                .send_to_device(
+                    device_id,
+                    Packet::new(
+                        "orbit.file.cancel",
+                        serde_json::json!({ "transferId": transfer_id }),
+                    ),
+                )
+                .await;
             return Err("file transfer approval timed out".into());
         }
     };
@@ -281,6 +290,15 @@ pub async fn send_file(state: &State, device_id: &str, source: &Path) -> Result<
         }
         Err(_) => {
             state.resolve_outgoing_result(&transfer_id, false);
+            let _ = state
+                .send_to_device(
+                    device_id,
+                    Packet::new(
+                        "orbit.file.cancel",
+                        serde_json::json!({ "transferId": transfer_id }),
+                    ),
+                )
+                .await;
             return Err("file transfer completion timed out".into());
         }
     };
