@@ -2,6 +2,7 @@
 
 pub mod control;
 pub mod clipboard;
+pub mod device_info;
 pub mod peer;
 pub mod state;
 pub mod transfer;
