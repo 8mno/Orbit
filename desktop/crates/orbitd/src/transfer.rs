@@ -273,7 +273,7 @@ pub async fn send_file(state: &State, device_id: &str, source: &Path) -> Result<
             .await;
         return Err(error);
     }
-    let completed = match timeout(Duration::from_secs(120), result).await {
+    let completed = match timeout(Duration::from_secs(30 * 60), result).await {
         Ok(Ok(completed)) => completed,
         Ok(Err(_)) => {
             state.resolve_outgoing_result(&transfer_id, false);
