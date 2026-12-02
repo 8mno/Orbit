@@ -1,5 +1,5 @@
-use std::sync::Arc;
 use mdns_sd::{ServiceDaemon, ServiceInfo};
+use std::sync::Arc;
 
 use orbit_core::paths;
 use orbit_net::{tls, Identity, TrustStore};
