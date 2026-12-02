@@ -1,7 +1,9 @@
 package app.orbit.android.link
 
 import android.annotation.SuppressLint
+import app.orbit.android.core.Packet
 import app.orbit.android.core.PacketReader
+import app.orbit.android.core.PROTOCOL_VERSION
 import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.Socket
@@ -71,22 +73,53 @@ object OrbitLink {
         val buffer = ByteArray(4096)
         while (true) {
             val packet = reader.next()
-            if (packet != null) {
-                if (packet.type != "orbit.identity") {
-                    throw IOException("unexpected first packet: ${packet.type}")
-                }
-                return PeerInfo(
-                    deviceId = packet.body.optString("deviceId"),
-                    deviceName = packet.body.optString("deviceName"),
-                    protocolVersion = packet.body.optInt("protocolVersion"),
-                    fingerprint = fingerprint,
-                    paired = packet.body.optBoolean("paired"),
-                )
-            }
+            if (packet != null) return parseIdentity(packet, fingerprint)
             val n = input.read(buffer)
             if (n < 0) throw IOException("the desktop closed the connection before identifying itself")
             reader.push(buffer, n)
         }
+    }
+
+    /**
+     * Validates the application identity against the certificate authenticated by TLS.
+     * TLS intentionally accepts self-signed certificates; this binding prevents a peer from
+     * advertising a different device ID or an incompatible protocol version.
+     */
+    internal fun parseIdentity(packet: Packet, fingerprint: String): PeerInfo {
+        if (packet.type != "orbit.identity") {
+            throw IOException("unexpected first packet: ${packet.type}")
+        }
+        if (fingerprint.length != 64 || fingerprint.any { it !in '0'..'9' && it !in 'a'..'f' }) {
+            throw IOException("invalid peer certificate fingerprint")
+        }
+
+        val deviceId = packet.body.optString("deviceId")
+        if (deviceId != fingerprint.take(32)) {
+            throw IOException("desktop identity does not match its TLS certificate")
+        }
+
+        val protocolVersion = packet.body.optInt("protocolVersion", -1)
+        if (protocolVersion != PROTOCOL_VERSION) {
+            throw IOException("unsupported Orbit protocol version: $protocolVersion")
+        }
+
+        val deviceName = packet.body.optString("deviceName").trim()
+        if (deviceName.isEmpty() || deviceName.length > 64 || deviceName.any { it.isISOControl() }) {
+            throw IOException("invalid desktop device name")
+        }
+
+        val pairedValue = packet.body.opt("paired")
+        if (pairedValue !is Boolean) {
+            throw IOException("invalid desktop pairing state")
+        }
+
+        return PeerInfo(
+            deviceId = deviceId,
+            deviceName = deviceName,
+            protocolVersion = protocolVersion,
+            fingerprint = fingerprint,
+            paired = pairedValue,
+        )
     }
 
     private class IdentityKeyManager(private val identity: Identity) : X509KeyManager {
