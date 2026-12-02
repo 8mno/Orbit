@@ -2,6 +2,7 @@ package app.orbit.android.ui
 
 import android.content.Intent
 import android.provider.Settings
+import kotlin.math.roundToInt
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -32,6 +33,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.consume
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -50,6 +53,7 @@ fun ConnectScreen(controller: LinkController) {
     val incomingOffer by controller.incomingFileOffer.collectAsState()
     val clipboardStatus by controller.clipboardStatus.collectAsState()
     val remoteDeviceStatus by controller.remoteDeviceStatus.collectAsState()
+    val remoteControlStatus by controller.remoteControlStatus.collectAsState()
     val sendFileLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         uri?.let(controller::sendFile)
     }
@@ -211,6 +215,43 @@ fun ConnectScreen(controller: LinkController) {
             OutlinedButton(onClick = {
                 context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
             }) { Text("Manage notification access") }
+        }
+
+        Panel("Remote control") {
+            Muted("Enable Orbit under Android Accessibility settings to allow your paired desktop to control this phone. Enable remote input on Linux separately to control the desktop from here.")
+            OutlinedButton(onClick = {
+                context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            }) { Text("Open Accessibility settings") }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(176.dp)
+                    .background(OrbitColors.Surface, RoundedCornerShape(18.dp))
+                    .pointerInput(controller) {
+                        detectTapGestures { controller.sendRemoteInput("click", button = 1) }
+                    }
+                    .pointerInput(controller) {
+                        detectDragGestures { change, dragAmount ->
+                            change.consume()
+                            controller.sendRemoteInput(
+                                "move",
+                                dragAmount.x.roundToInt(),
+                                dragAmount.y.roundToInt(),
+                            )
+                        }
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("Touchpad · drag to move · tap to click", color = OrbitColors.Muted)
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = { controller.sendRemoteInput("click", button = 3) }) {
+                    Text("Right click")
+                }
+                OutlinedButton(onClick = { controller.sendRemoteScroll("up", 2) }) { Text("Scroll up") }
+                OutlinedButton(onClick = { controller.sendRemoteScroll("down", 2) }) { Text("Scroll down") }
+            }
+            remoteControlStatus?.let { Muted(it) }
         }
 
         remoteDeviceStatus?.let { status ->
