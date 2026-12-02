@@ -1,0 +1,81 @@
+use orbit_core::{Error, Packet, PacketReader, MAX_PACKET_SIZE};
+use serde_json::json;
+
+#[test]
+fn roundtrip() {
+    let p = Packet::new("orbit.ping", json!({"message": "hi"}));
+    let bytes = p.encode().unwrap();
+    assert_eq!(*bytes.last().unwrap(), b'\n');
+    let mut r = PacketReader::new();
+    r.push(&bytes);
+    assert_eq!(r.next_packet().unwrap(), Some(p));
+    assert_eq!(r.next_packet().unwrap(), None);
+}
+
+#[test]
+fn type_field_is_named_type_on_the_wire() {
+    let bytes = Packet::new("orbit.ping", json!({})).encode().unwrap();
+    let v: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(v["type"], "orbit.ping");
+}
+
+#[test]
+fn packet_split_across_chunks() {
+    let bytes = Packet::new("orbit.ping", json!({"n": 1})).encode().unwrap();
+    let (a, b) = bytes.split_at(7);
+    let mut r = PacketReader::new();
+    r.push(a);
+    assert_eq!(r.next_packet().unwrap(), None);
+    r.push(b);
+    assert!(r.next_packet().unwrap().is_some());
+}
+
+#[test]
+fn several_packets_in_one_chunk() {
+    let mut data = Vec::new();
+    for i in 0..3 {
+        data.extend(
+            Packet::new("orbit.ping", json!({ "i": i }))
+                .encode()
+                .unwrap(),
+        );
+    }
+    let mut r = PacketReader::new();
+    r.push(&data);
+    for i in 0..3 {
+        assert_eq!(r.next_packet().unwrap().unwrap().body["i"], i);
+    }
+    assert_eq!(r.next_packet().unwrap(), None);
+}
+
+#[test]
+fn invalid_json_is_reported_and_reader_recovers() {
+    let mut r = PacketReader::new();
+    r.push(b"not json\n");
+    r.push(&Packet::new("orbit.ping", json!({})).encode().unwrap());
+    assert!(matches!(r.next_packet(), Err(Error::Json(_))));
+    assert!(r.next_packet().unwrap().is_some());
+}
+
+#[test]
+fn blank_lines_are_skipped() {
+    let mut r = PacketReader::new();
+    r.push(b"\n  \n");
+    r.push(&Packet::new("orbit.ping", json!({})).encode().unwrap());
+    assert!(r.next_packet().unwrap().is_some());
+}
+
+#[test]
+fn oversized_line_is_rejected() {
+    let mut r = PacketReader::new();
+    r.push(&vec![b'a'; MAX_PACKET_SIZE + 1]);
+    assert!(matches!(r.next_packet(), Err(Error::TooLarge)));
+}
+
+#[test]
+fn missing_body_defaults_to_null() {
+    let mut r = PacketReader::new();
+    r.push(b"{\"id\":1,\"type\":\"orbit.ping\"}\n");
+    let p = r.next_packet().unwrap().unwrap();
+    assert!(p.body.is_null());
+}
