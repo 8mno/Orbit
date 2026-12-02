@@ -8,7 +8,7 @@ import app.orbit.android.OrbitApp
 /** Forwards notification content only after the user explicitly enables Orbit in Android settings. */
 class OrbitNotificationListener : NotificationListenerService() {
     override fun onNotificationPosted(sbn: StatusBarNotification) {
-        if (sbn.packageName == packageName) return
+        if (sbn.packageName == packageName || sbn.isOngoing) return
         val extras = sbn.notification.extras ?: return
         val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
         val text = (extras.getCharSequence(Notification.EXTRA_BIG_TEXT)
