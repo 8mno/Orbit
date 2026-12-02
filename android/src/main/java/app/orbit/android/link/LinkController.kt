@@ -69,6 +69,7 @@ private sealed interface Command {
     data class SendFile(val uri: Uri) : Command
     data class AcceptIncomingFile(val uri: Uri) : Command
     data object RejectIncomingFile : Command
+    data class FileSendFailed(val transferId: String) : Command
 }
 
 private sealed interface Event {
@@ -336,8 +337,9 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
                                 val active = receivingFile
                                 if (active != null && active.offer.transferId == transferId) {
                                     val actualHash = active.digest.digest().joinToString("") { "%02x".format(it) }
-                                    val ok = active.received == active.offer.size && actualHash.equals(active.offer.sha256, true)
-                                    runCatching { active.output.close() }
+                                    val closeOk = runCatching { active.output.close() }.isSuccess
+                                    val ok = active.received == active.offer.size &&
+                                        actualHash.equals(active.offer.sha256, true) && closeOk
                                     if (!ok) discardPartialFile(active.uri)
                                     receivingFile = null
                                     send(Packet.create("orbit.file.result", JSONObject()
@@ -349,7 +351,6 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
                             "orbit.file.accept" -> {
                                 val outgoing = outgoingFile
                                 if (outgoing != null && outgoing.transferId == packet.body.optString("transferId")) {
-                                    outgoingFile = null
                                     scope.launch(Dispatchers.IO) {
                                         try {
                                             appContext.contentResolver.openInputStream(outgoing.uri)?.use { input ->
@@ -358,6 +359,7 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
                                                 while (true) {
                                                     val count = input.read(buffer)
                                                     if (count < 0) break
+                                                    if (offset + count > outgoing.size) throw IOException("Selected file changed during transfer")
                                                     val data = Base64.encodeToString(buffer, 0, count, Base64.NO_WRAP)
                                                     session.send(Packet.create("orbit.file.chunk", JSONObject()
                                                         .put("transferId", outgoing.transferId)
@@ -365,12 +367,14 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
                                                         .put("data", data)))
                                                     offset += count
                                                 }
+                                                if (offset != outgoing.size) throw IOException("Selected file changed during transfer")
                                             } ?: throw IOException("Cannot open selected file")
                                             session.send(Packet.create("orbit.file.complete", JSONObject()
                                                 .put("transferId", outgoing.transferId)))
                                         } catch (_: Exception) {
                                             runCatching { session.send(Packet.create("orbit.file.cancel", JSONObject()
                                                 .put("transferId", outgoing.transferId))) }
+                                            queue.trySend(Command.FileSendFailed(outgoing.transferId))
                                         }
                                     }
                                 }
@@ -388,6 +392,7 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
                                 val transferId = packet.body.optString("transferId")
                                 if (receivingFile?.offer?.transferId == transferId) {
                                     runCatching { receivingFile?.output?.close() }
+                                    receivingFile?.uri?.let(::discardPartialFile)
                                     receivingFile = null
                                 }
                                 if (outgoingFile?.transferId == transferId) outgoingFile = null
@@ -480,6 +485,10 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
                                     .put("reason", "Rejected by user")))
                                 mutableIncomingFileOffer.value = null
                             }
+                        }
+
+                        is Command.FileSendFailed -> {
+                            if (outgoingFile?.transferId == event.command.transferId) outgoingFile = null
                         }
                     }
                 }
