@@ -141,12 +141,12 @@ Merged into `main` in PR #7:
 
 The Debian package adds `xclip` and `libnotify-bin` as runtime dependencies. Clipboard and notification payloads use fixed-size limits and subprocess argument arrays (no shell interpolation).
 
-Remote control is under review in PR #9. It requires explicit desktop opt-in and Android Accessibility permission, with a narrow command allowlist and a visible in-app status message.
+Remote control is merged into `main`. It requires explicit desktop opt-in and Android Accessibility permission, with a narrow command allowlist and a visible in-app status message.
 
 
 ## Phase 2.4 (follow-up branch): opt-in remote control
 
-Under review in PR #9 on `feature/orbit-phase-2-remote-control-mainline`:
+Merged into `main` in PR #9:
 - Android provides a touchpad that sends relative pointer movement, click, and scroll actions to the paired Linux desktop.
 - Linux accepts phone-originated input only after the user explicitly runs `orbitctl remote-enable`. The setting defaults to disabled and resets to disabled when the daemon restarts. `orbitctl remote-disable` revokes it immediately.
 - Desktop input is executed through `xdotool` argument arrays, never a shell. Actions are allowlisted (relative pointer movement, left/middle/right click, bounded scroll, a fixed key allowlist, and bounded text entry) and rate-limited to 30 events per second.
