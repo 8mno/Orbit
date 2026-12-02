@@ -37,7 +37,7 @@ pub async fn read_text() -> Result<String, String> {
         .stderr(Stdio::null())
         .spawn()
         .map_err(|e| format!("cannot read desktop clipboard: {e}"))?;
-    let mut stdout = child.stdout.take().ok_or("xclip stdout unavailable")?;
+    let stdout = child.stdout.take().ok_or("xclip stdout unavailable")?;
     let mut bytes = Vec::with_capacity(MAX_CLIPBOARD_BYTES + 1);
     let read_result = stdout
         .take((MAX_CLIPBOARD_BYTES + 1) as u64)
