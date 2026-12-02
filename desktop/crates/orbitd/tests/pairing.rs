@@ -217,6 +217,7 @@ async fn phone_rejection_pairs_nothing_and_frees_the_slot() {
         .await;
     wait_pending(&state).await;
     state.decide(true).unwrap();
+    assert_eq!(phone.recv().await.body["action"], "accept");
     phone
         .send("orbit.pair", json!({ "action": "reject" }))
         .await;
