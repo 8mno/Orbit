@@ -3,7 +3,7 @@ use std::error::Error;
 use std::sync::Arc;
 use std::time::Duration;
 
-use orbit_core::{Packet, PacketReader, PairedDevice, PROTOCOL_VERSION};
+use orbit_core::{DeviceStatus, Packet, PacketReader, PairedDevice, PROTOCOL_VERSION};
 use orbit_net::tls;
 use serde_json::json;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
@@ -62,6 +62,9 @@ where
         }),
     );
     send(stream, &identity).await?;
+    if trusted {
+        send_desktop_status(state, stream).await?;
+    }
 
     let mut reader = PacketReader::new();
     let mut transfers: HashMap<String, IncomingTransfer> = HashMap::new();
@@ -94,12 +97,29 @@ where
                     if run_pairing(state, stream, &mut reader, fingerprint, &name).await? {
                         trusted = true;
                         state.register_connection(device_id.clone(), outbound_tx.clone());
+                        send_desktop_status(state, stream).await?;
                     } else {
                         return Ok(());
                     }
                 }
                 "orbit.ping" if trusted => {
                     send(stream, &Packet::new("orbit.ping", packet.body)).await?;
+                }
+                "orbit.device.status" if trusted => {
+                    if let Ok(status) = serde_json::from_value::<DeviceStatus>(packet.body) {
+                        let valid = status.device_id == device_id
+                            && status.device_name.len() <= 128
+                            && status.platform.len() <= 32
+                            && status.os_version.len() <= 256
+                            && status.battery_percent.is_none_or(|value| value <= 100)
+                            && match (status.storage_total_bytes, status.storage_free_bytes) {
+                                (Some(total), Some(free)) => free <= total,
+                                _ => true,
+                            };
+                        if valid {
+                            state.update_device_status(status);
+                        }
+                    }
                 }
                 "orbit.clipboard.set" if trusted => {
                     let text = packet.body["text"].as_str().unwrap_or("");
@@ -255,6 +275,15 @@ where
             }
         }
     }
+}
+
+async fn send_desktop_status<S>(state: &State, stream: &mut S) -> Result<(), BoxError>
+where
+    S: AsyncWrite + Unpin,
+{
+    let status = crate::device_info::desktop_status(state);
+    let packet = Packet::new("orbit.device.status", serde_json::to_value(status)?);
+    send(stream, &packet).await
 }
 
 struct ConnectionGuard {
