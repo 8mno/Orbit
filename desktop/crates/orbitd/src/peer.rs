@@ -113,15 +113,29 @@ where
                     match response {
                         Ok(transfer) => {
                             transfers.insert(transfer_id.to_string(), transfer);
-                            send(stream, &Packet::new("orbit.file.accept", json!({
-                                "transferId": transfer_id,
-                            }))).await?;
+                            send(
+                                stream,
+                                &Packet::new(
+                                    "orbit.file.accept",
+                                    json!({
+                                        "transferId": transfer_id,
+                                    }),
+                                ),
+                            )
+                            .await?;
                         }
                         Err(error) => {
-                            send(stream, &Packet::new("orbit.file.reject", json!({
-                                "transferId": transfer_id,
-                                "reason": error,
-                            }))).await?;
+                            send(
+                                stream,
+                                &Packet::new(
+                                    "orbit.file.reject",
+                                    json!({
+                                        "transferId": transfer_id,
+                                        "reason": error,
+                                    }),
+                                ),
+                            )
+                            .await?;
                         }
                     }
                 }
@@ -137,10 +151,17 @@ where
                         if let Some(transfer) = transfers.remove(transfer_id) {
                             transfer.cancel().await;
                         }
-                        send(stream, &Packet::new("orbit.file.reject", json!({
-                            "transferId": transfer_id,
-                            "reason": error,
-                        }))).await?;
+                        send(
+                            stream,
+                            &Packet::new(
+                                "orbit.file.reject",
+                                json!({
+                                    "transferId": transfer_id,
+                                    "reason": error,
+                                }),
+                            ),
+                        )
+                        .await?;
                     }
                 }
                 "orbit.file.complete" if trusted => {
@@ -151,7 +172,11 @@ where
                     };
                     match result {
                         Ok(path) => {
-                            eprintln!("orbitd: received file from {}: {}", device_id, path.display());
+                            eprintln!(
+                                "orbitd: received file from {}: {}",
+                                device_id,
+                                path.display()
+                            );
                             send(stream, &Packet::new("orbit.file.result", json!({
                                 "transferId": transfer_id,
                                 "ok": true,
@@ -159,11 +184,18 @@ where
                             }))).await?;
                         }
                         Err(error) => {
-                            send(stream, &Packet::new("orbit.file.result", json!({
-                                "transferId": transfer_id,
-                                "ok": false,
-                                "reason": error,
-                            }))).await?;
+                            send(
+                                stream,
+                                &Packet::new(
+                                    "orbit.file.result",
+                                    json!({
+                                        "transferId": transfer_id,
+                                        "ok": false,
+                                        "reason": error,
+                                    }),
+                                ),
+                            )
+                            .await?;
                         }
                     }
                 }
@@ -202,7 +234,8 @@ struct ConnectionGuard {
 
 impl Drop for ConnectionGuard {
     fn drop(&mut self) {
-        self.state.unregister_connection(&self.device_id, &self.sender);
+        self.state
+            .unregister_connection(&self.device_id, &self.sender);
     }
 }
 
