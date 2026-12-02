@@ -116,13 +116,16 @@ impl State {
     }
 
     /// Removes a session only if it is still the current session for that device.
-    pub fn unregister_connection(&self, device_id: &str, sender: &mpsc::Sender<Packet>) {
+    pub fn unregister_connection(&self, device_id: &str, sender: &mpsc::Sender<Packet>) -> bool {
         let mut connections = self.connections.lock().unwrap();
         if connections
             .get(device_id)
             .is_some_and(|current| current.same_channel(sender))
         {
             connections.remove(device_id);
+            true
+        } else {
+            false
         }
     }
 
