@@ -3,7 +3,6 @@ package app.orbit.android.link
 import android.content.Context
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
-import android.os.Build
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -39,8 +38,8 @@ class DesktopDiscovery(context: Context) {
                     }
 
                     override fun onServiceResolved(info: NsdServiceInfo) {
-                        val address = if (Build.VERSION.SDK_INT >= 34) info.hostAddresses.firstOrNull()
-                        else @Suppress("DEPRECATION") info.host
+                        @Suppress("DEPRECATION")
+                        val address = info.host
                         if (address != null && info.port in 1..65535) {
                             val item = DiscoveredDesktop(info.serviceName, address.hostAddress ?: return, info.port)
                             mutableDevices.value = (mutableDevices.value.filterNot { it.name == item.name } + item)
