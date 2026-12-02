@@ -1,0 +1,204 @@
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use base64::engine::general_purpose::STANDARD;
+use base64::Engine;
+use orbit_core::Packet;
+use sha2::{Digest, Sha256};
+use tokio::fs::{self, File, OpenOptions};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::time::timeout;
+
+use crate::state::State;
+
+pub const CHUNK_SIZE: usize = 128 * 1024;
+pub const MAX_FILE_SIZE: u64 = 2 * 1024 * 1024 * 1024;
+
+pub struct IncomingTransfer {
+    file: File,
+    temporary_path: PathBuf,
+    destination_path: PathBuf,
+    expected_size: u64,
+    received: u64,
+    expected_hash: String,
+    hasher: Sha256,
+}
+
+impl IncomingTransfer {
+    pub async fn create(transfer_id: &str, name: &str, size: u64, sha256: &str) -> Result<Self, String> {
+        validate_transfer_id(transfer_id)?;
+        if size > MAX_FILE_SIZE {
+            return Err("file exceeds the 2 GiB transfer limit".into());
+        }
+        if sha256.len() != 64 || !sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err("invalid SHA-256 digest".into());
+        }
+
+        let home = std::env::var_os("HOME").ok_or("HOME is not set")?;
+        let directory = PathBuf::from(home).join("Downloads").join("Orbit");
+        fs::create_dir_all(&directory).await.map_err(|e| e.to_string())?;
+
+        let safe_name = sanitize_file_name(name)?;
+        let destination_path = unique_destination(&directory, &safe_name);
+        let temporary_path = directory.join(format!(".{transfer_id}.part"));
+        let file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temporary_path)
+            .await
+            .map_err(|e| e.to_string())?;
+
+        Ok(Self {
+            file,
+            temporary_path,
+            destination_path,
+            expected_size: size,
+            received: 0,
+            expected_hash: sha256.to_ascii_lowercase(),
+            hasher: Sha256::new(),
+        })
+    }
+
+    pub async fn write_chunk(&mut self, offset: u64, encoded: &str) -> Result<(), String> {
+        if offset != self.received {
+            return Err("file chunk is out of order".into());
+        }
+        let bytes = STANDARD.decode(encoded).map_err(|_| "invalid base64 file chunk")?;
+        if bytes.is_empty() || bytes.len() > CHUNK_SIZE {
+            return Err("file chunk has an invalid size".into());
+        }
+        let next = self.received.checked_add(bytes.len() as u64).ok_or("file size overflow")?;
+        if next > self.expected_size {
+            return Err("file transfer exceeds the announced size".into());
+        }
+        self.file.write_all(&bytes).await.map_err(|e| e.to_string())?;
+        self.hasher.update(&bytes);
+        self.received = next;
+        Ok(())
+    }
+
+    pub async fn finish(mut self) -> Result<PathBuf, String> {
+        self.file.flush().await.map_err(|e| e.to_string())?;
+        self.file.sync_all().await.map_err(|e| e.to_string())?;
+        if self.received != self.expected_size {
+            let _ = fs::remove_file(&self.temporary_path).await;
+            return Err("received file size does not match the offer".into());
+        }
+        let actual_hash = format!("{:x}", self.hasher.finalize());
+        if actual_hash != self.expected_hash {
+            let _ = fs::remove_file(&self.temporary_path).await;
+            return Err("file SHA-256 verification failed".into());
+        }
+        let destination = if self.destination_path.exists() {
+            let directory = self.destination_path.parent().ok_or("invalid destination path")?;
+            let name = self.destination_path.file_name().and_then(|v| v.to_str()).ok_or("invalid destination name")?;
+            unique_destination(directory, name)
+        } else {
+            self.destination_path.clone()
+        };
+        fs::rename(&self.temporary_path, &destination).await.map_err(|e| e.to_string())?;
+        Ok(destination)
+    }
+
+    pub async fn cancel(self) {
+        let _ = fs::remove_file(self.temporary_path).await;
+    }
+}
+
+pub async fn send_file(state: &State, device_id: &str, source: &Path) -> Result<(), String> {
+    let metadata = fs::metadata(source).await.map_err(|e| e.to_string())?;
+    if !metadata.is_file() {
+        return Err("source is not a regular file".into());
+    }
+    if metadata.len() > MAX_FILE_SIZE {
+        return Err("file exceeds the 2 GiB transfer limit".into());
+    }
+    let name = source.file_name().and_then(|v| v.to_str()).ok_or("invalid source filename")?;
+    let name = sanitize_file_name(name)?;
+    let mut file = File::open(source).await.map_err(|e| e.to_string())?;
+    let mut hasher = Sha256::new();
+    let mut buffer = vec![0u8; CHUNK_SIZE];
+    loop {
+        let count = file.read(&mut buffer).await.map_err(|e| e.to_string())?;
+        if count == 0 { break; }
+        hasher.update(&buffer[..count]);
+    }
+    let digest = format!("{:x}", hasher.finalize());
+    let transfer_id = format!(
+        "{:x}-{:x}",
+        SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos(),
+        std::process::id()
+    );
+    let decision = state.begin_outgoing_transfer(transfer_id.clone());
+    state.send_to_device(device_id, Packet::new("orbit.file.offer", serde_json::json!({
+        "transferId": transfer_id,
+        "name": name,
+        "size": metadata.len(),
+        "sha256": digest,
+    })))?;
+
+    let accepted = timeout(Duration::from_secs(60), decision)
+        .await
+        .map_err(|_| "file transfer approval timed out")?
+        .map_err(|_| "device disconnected before approving the file")?;
+    if !accepted {
+        return Err("file transfer was rejected on the phone".into());
+    }
+
+    let mut file = File::open(source).await.map_err(|e| e.to_string())?;
+    let mut offset = 0u64;
+    loop {
+        let count = file.read(&mut buffer).await.map_err(|e| e.to_string())?;
+        if count == 0 { break; }
+        let encoded = STANDARD.encode(&buffer[..count]);
+        state.send_to_device(device_id, Packet::new("orbit.file.chunk", serde_json::json!({
+            "transferId": transfer_id,
+            "offset": offset,
+            "data": encoded,
+        })))?;
+        offset += count as u64;
+    }
+    state.send_to_device(device_id, Packet::new("orbit.file.complete", serde_json::json!({
+        "transferId": transfer_id,
+    })))?;
+    Ok(())
+}
+
+fn validate_transfer_id(value: &str) -> Result<(), String> {
+    if value.is_empty() || value.len() > 64 || !value.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
+        return Err("invalid transfer ID".into());
+    }
+    Ok(())
+}
+
+fn sanitize_file_name(value: &str) -> Result<String, String> {
+    let leaf = Path::new(value).file_name().and_then(|v| v.to_str()).ok_or("invalid filename")?;
+    let cleaned: String = leaf.chars()
+        .filter(|c| !c.is_control() && *c != '/' && *c != '\\' && *c != ':')
+        .take(128)
+        .collect();
+    let cleaned = cleaned.trim().trim_matches('.');
+    if cleaned.is_empty() || cleaned == "." || cleaned == ".." {
+        return Err("invalid filename".into());
+    }
+    Ok(cleaned.to_string())
+}
+
+fn unique_destination(directory: &Path, name: &str) -> PathBuf {
+    let original = Path::new(name);
+    let stem = original.file_stem().and_then(|v| v.to_str()).unwrap_or("file");
+    let extension = original.extension().and_then(|v| v.to_str());
+    for index in 0..10_000u32 {
+        let candidate = if index == 0 {
+            directory.join(name)
+        } else if let Some(extension) = extension {
+            directory.join(format!("{stem} ({index}).{extension}"))
+        } else {
+            directory.join(format!("{stem} ({index})"))
+        };
+        if !candidate.exists() {
+            return candidate;
+        }
+    }
+    directory.join(format!("orbit-{}.bin", std::process::id()))
+}
