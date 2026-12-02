@@ -52,7 +52,6 @@ async fn run() -> Result<(), BoxError> {
     let state = Arc::new(State::new(identity, device_name(), port, trust));
     let mdns = start_mdns(&state);
 
-
     let listener = TcpListener::bind(("0.0.0.0", port)).await?;
     let socket_path = paths::control_socket_path();
     let _ = std::fs::remove_file(&socket_path);
