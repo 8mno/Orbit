@@ -105,6 +105,31 @@ pub async fn handle_control(state: Arc<State>, mut stream: UnixStream) -> Result
         } else {
             error("invalid remote command")
         }
+    } else if let Some(arguments) = command.strip_prefix("notify ") {
+        let mut parts = arguments.splitn(3, ' ');
+        let device_id = parts.next().unwrap_or("");
+        let title = parts.next().unwrap_or("");
+        let text = parts.next().unwrap_or("");
+        if device_id.is_empty() || title.is_empty() || text.is_empty()
+            || title.len() > 512
+            || text.len() > 8 * 1024
+        {
+            error("usage: notify <device-id> <title> <message>")
+        } else {
+            match state
+                .send_to_device(
+                    device_id,
+                    Packet::new(
+                        "orbit.notification.display",
+                        json!({ "title": title, "text": text }),
+                    ),
+                )
+                .await
+            {
+                Ok(()) => ok(),
+                Err(message) => error(&message),
+            }
+        }
     } else {
         execute(&state, &command)
     };
