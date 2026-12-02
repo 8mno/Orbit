@@ -31,7 +31,7 @@ fn main() -> ExitCode {
             "Clipboard queued for the paired device.",
         ),
         ["notify", id, title, text @ ..] => {
-            let message = text.join(" ").replace('\n', " ").replace('\r', " ");
+            let message = text.join(" ").replace(['\n', '\r'], " ");
             command(
                 &format!("notify {id} {title} {message}"),
                 "Notification queued for the paired device.",
