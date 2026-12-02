@@ -71,6 +71,7 @@ orbitctl reject
 orbitctl unpair <device-id>
 orbitctl send-file <device-id> "/path/to/file"
 orbitctl send-clipboard <device-id>
+orbitctl notify <device-id> "Title" "Message"
 orbitctl remote-enable
 orbitctl remote <device-id> back
 orbit-ui
