@@ -91,3 +91,18 @@ Record the source/destination sizes and SHA-256 values. Do not mark transfer as 
 4. Wait at least one minute and confirm the update timestamp advances.
 5. Confirm the Android screen shows desktop OS information and optional desktop battery status.
 6. Disconnect and confirm the last report remains timestamped rather than being presented as live.
+
+
+## Remote control (Phase 2.4)
+
+1. Confirm remote input is disabled by default with `orbitctl status`.
+2. From Android, try the touchpad before enabling desktop remote input; Linux must reject it.
+3. Run `orbitctl remote-enable` on Linux and confirm `orbitctl status` reports enabled.
+4. On Android, drag and tap the touchpad; verify pointer movement and clicks on the Linux X11 desktop.
+5. Test right click and bounded scroll actions.
+6. Run `orbitctl remote-disable` and confirm phone-originated input stops immediately.
+7. Enable Orbit under Android Accessibility settings.
+8. From Linux, test `orbitctl remote <device-id> back`, `home`, `tap <x> <y>`, and `text <message>`.
+9. Disable the AccessibilityService in Android settings and confirm desktop-originated commands fail safely.
+10. Restart the Linux daemon and confirm remote input returns to disabled.
+11. Verify no screen contents are captured or transmitted and no remote action works from an unpaired device.
