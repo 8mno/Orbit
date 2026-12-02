@@ -135,7 +135,7 @@ Physical large-file testing, SAF provider compatibility, disk-full behavior, and
 
 Merged into `main` in PR #7:
 - Clipboard sync is explicitly user-triggered from Android or Linux CLI; no background clipboard scraping. Text is limited to 128 KiB. Android uses `ClipboardManager`; Linux Mint XFCE uses `xclip`. CLI: `orbitctl send-clipboard <device-id>`.
-- Android notification forwarding uses a dedicated `NotificationListenerService`. The user must explicitly enable Orbit under Android Notification Access settings. Notifications are forwarded only to the paired desktop; the desktop displays them with `notify-send`. No notification contents are persisted by Orbit.
+- Android notification forwarding uses a dedicated `NotificationListenerService`. The user must explicitly enable Orbit under Android Notification Access settings. Phone notifications are forwarded to the paired desktop and displayed with `notify-send`. Linux-originated notifications can be sent manually to Android with `orbitctl notify <device-id> <title> <message>`; Android requires its notification display permission. Orbit does not monitor the Linux desktop's entire notification bus or persist notification contents.
 - Android sends model, Android version, battery percentage/charging state, storage total/free, and update time on connection and once per minute while connected.
 - Desktop sends Linux platform, distribution name, optional battery percentage/charging state, and update time to Android. The desktop control status JSON includes the latest phone telemetry.
 
