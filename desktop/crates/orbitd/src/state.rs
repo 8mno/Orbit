@@ -1,9 +1,10 @@
+use std::collections::HashMap;
 use std::sync::Mutex;
 
-use orbit_core::{PairedDevice, PendingPairing, StatusReply, PROTOCOL_VERSION};
+use orbit_core::{Packet, PairedDevice, PendingPairing, StatusReply, PROTOCOL_VERSION};
 use orbit_net::pairing::verification_code;
 use orbit_net::{Identity, TrustStore};
-use tokio::sync::oneshot;
+use tokio::sync::{mpsc, oneshot};
 
 struct Pending {
     info: PendingPairing,
@@ -21,6 +22,7 @@ pub struct State {
     pub port: u16,
     trust: Mutex<TrustStore>,
     pending: Mutex<Option<Pending>>,
+    connections: Mutex<HashMap<String, mpsc::UnboundedSender<Packet>>>,
 }
 
 impl State {
@@ -31,6 +33,7 @@ impl State {
             port,
             trust: Mutex::new(trust),
             pending: Mutex::new(None),
+            connections: Mutex::new(HashMap::new()),
         }
     }
 
@@ -101,6 +104,26 @@ impl State {
             trust.save()?;
         }
         Ok(removed)
+    }
+
+    /// Registers the active authenticated session for a paired device.
+    pub fn register_connection(&self, device_id: String, sender: mpsc::UnboundedSender<Packet>) {
+        self.connections.lock().unwrap().insert(device_id, sender);
+    }
+
+    /// Removes a session only if it is still the current session for that device.
+    pub fn unregister_connection(&self, device_id: &str, sender: &mpsc::UnboundedSender<Packet>) {
+        let mut connections = self.connections.lock().unwrap();
+        if connections.get(device_id).is_some_and(|current| current.same_channel(sender)) {
+            connections.remove(device_id);
+        }
+    }
+
+    /// Queues a packet for the active authenticated session.
+    pub fn send_to_device(&self, device_id: &str, packet: Packet) -> Result<(), String> {
+        let sender = self.connections.lock().unwrap().get(device_id).cloned()
+            .ok_or_else(|| "device is not connected".to_string())?;
+        sender.send(packet).map_err(|_| "device connection is no longer available".to_string())
     }
 
     pub fn status(&self) -> StatusReply {
