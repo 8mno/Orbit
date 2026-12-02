@@ -32,7 +32,10 @@ class OrbitRemoteControlService : AccessibilityService() {
                 val x = body.optInt("x", -1)
                 val y = body.optInt("y", -1)
                 if (!validPoint(x, y)) return "Tap coordinates are outside the screen"
-                if (dispatchGesture(gesture(x.toFloat(), y.toFloat(), x.toFloat(), y.toFloat(), 80), null, null)) null
+                val metrics = resources.displayMetrics
+                val endX = if (x < metrics.widthPixels - 1) x + 1f else x - 1f
+                val endY = if (y < metrics.heightPixels - 1) y + 1f else y - 1f
+                if (dispatchGesture(gesture(x.toFloat(), y.toFloat(), endX, endY, 80), null, null)) null
                 else "Tap gesture could not be dispatched"
             }
             "swipe" -> {
