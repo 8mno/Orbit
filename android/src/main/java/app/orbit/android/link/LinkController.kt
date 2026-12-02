@@ -1,5 +1,9 @@
 package app.orbit.android.link
 
+import android.Manifest
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -379,6 +383,14 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
                                     packet.body.optString("reason", "Remote action failed")
                                 }
                             }
+                            "orbit.notification.display" -> {
+                                val title = packet.body.optString("title").take(512)
+                                val text = packet.body.optString("text").take(8 * 1024)
+                                val ok = showForwardedNotification(title, text)
+                                send(Packet.create("orbit.notification.result", JSONObject()
+                                    .put("ok", ok)
+                                    .put("reason", if (ok) "" else "Notification permission is not granted")))
+                            }
                             "orbit.clipboard.update" -> {
                                 val text = packet.body.optString("text")
                                 if (text.toByteArray(Charsets.UTF_8).size <= MAX_CLIPBOARD_BYTES) {
@@ -656,6 +668,36 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
             mutableIncomingFileOffer.value = null
             outgoingFile = null
         }
+    }
+
+    private fun showForwardedNotification(title: String, text: String): Boolean {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            appContext.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            return false
+        }
+        val manager = appContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val channelId = "orbit-forwarded"
+        if (Build.VERSION.SDK_INT >= 26) {
+            manager.createNotificationChannel(
+                NotificationChannel(channelId, "Orbit notifications", NotificationManager.IMPORTANCE_DEFAULT)
+            )
+        }
+        val builder = if (Build.VERSION.SDK_INT >= 26) {
+            Notification.Builder(appContext, channelId)
+        } else {
+            Notification.Builder(appContext)
+        }
+        val notification = builder
+            .setSmallIcon(appContext.applicationInfo.icon)
+            .setContentTitle(title.ifBlank { "Notification from desktop" })
+            .setContentText(text)
+            .setStyle(Notification.BigTextStyle().bigText(text))
+            .setAutoCancel(true)
+            .build()
+        manager.notify(System.nanoTime().toInt(), notification)
+        return true
     }
 
     private fun localDeviceStatus(identity: Identity): JSONObject {
