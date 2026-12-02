@@ -5,7 +5,7 @@ use std::process::ExitCode;
 use orbit_core::{paths, StatusReply};
 
 const USAGE: &str =
-    "usage: orbitctl status | accept | reject | unpair <device id> | send-file <device id> <path> | send-clipboard <device id> | remote-enable | remote-disable";
+    "usage: orbitctl status | accept | reject | unpair <device id> | send-file <device id> <path> | send-clipboard <device id> | remote-enable | remote-disable | remote <device-id> back|home|tap <x> <y>|text <text>";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -32,6 +32,15 @@ fn main() -> ExitCode {
         ),
         ["remote-enable"] => command("remote-enable", "Remote input enabled until the daemon restarts."),
         ["remote-disable"] => command("remote-disable", "Remote input disabled."),
+        ["remote", id, action] if action == "back" || action == "home" => {
+            command(&format!("remote {id} {action}"), "Remote command queued.")
+        }
+        ["remote", id, "tap", x, y] => {
+            command(&format!("remote {id} tap {x} {y}"), "Remote tap queued.")
+        }
+        ["remote", id, "text", text @ ..] => {
+            command(&format!("remote {id} text {}", text.join(" ")), "Remote text queued.")
+        },
         _ => {
             eprintln!("{USAGE}");
             return ExitCode::from(2);
