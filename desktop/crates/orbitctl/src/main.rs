@@ -56,10 +56,13 @@ fn main() -> ExitCode {
             &format!("remote {id} swipe {x1} {y1} {x2} {y2} {duration}"),
             "Remote swipe queued.",
         ),
-        ["remote", id, "text", text @ ..] => command(
-            &format!("remote {id} text {}", text.join(" ")),
-            "Remote text queued.",
-        ),
+        ["remote", id, "text", text @ ..] => {
+            let message = text.join(" ").replace('\n', " ").replace('\r', " ");
+            command(
+                &format!("remote {id} text {message}"),
+                "Remote text queued.",
+            )
+        },
         _ => {
             eprintln!("{USAGE}");
             return ExitCode::from(2);
