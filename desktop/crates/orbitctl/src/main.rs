@@ -30,6 +30,10 @@ fn main() -> ExitCode {
             &format!("send-clipboard {id}"),
             "Clipboard queued for the paired device.",
         ),
+        ["notify", id, title, text @ ..] => command(
+            &format!("notify {id} {title} {}", text.join(" ")),
+            "Notification queued for the paired device.",
+        ),
         _ => {
             eprintln!("{USAGE}");
             return ExitCode::from(2);
