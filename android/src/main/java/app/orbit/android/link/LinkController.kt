@@ -103,7 +103,8 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
     }
 
     fun stopAutoReconnect() {
-        disconnect()
+        reconnectRequested = false
+        if (job?.isActive == true) post(Command.Disconnect) else mutableState.value = LinkState.Idle
     }
 
     fun requestPairing() = post(Command.RequestPairing)
@@ -117,6 +118,7 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
     fun disconnect() {
         reconnectRequested = false
         if (job?.isActive == true) post(Command.Disconnect) else mutableState.value = LinkState.Idle
+        appContext.stopService(Intent(appContext, app.orbit.android.OrbitConnectionService::class.java))
     }
 
     /** Removes a paired desktop and drops the connection. */
