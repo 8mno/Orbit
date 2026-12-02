@@ -133,10 +133,7 @@ where
                         Ok(()) => {
                             send(
                                 stream,
-                                &Packet::new(
-                                    "orbit.clipboard.result",
-                                    json!({ "ok": true }),
-                                ),
+                                &Packet::new("orbit.clipboard.result", json!({ "ok": true })),
                             )
                             .await?;
                         }
