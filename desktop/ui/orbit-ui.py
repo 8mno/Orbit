@@ -303,8 +303,12 @@ def main():
     )
 
     window = OrbitWindow()
+    show_pending = window.pending_card.get_visible()
     window.show_all()
-    window.pending_card.hide()
+    if show_pending:
+        window.pending_card.show_all()
+    else:
+        window.pending_card.hide()
     Gtk.main()
 
 
