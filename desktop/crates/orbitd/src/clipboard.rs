@@ -17,10 +17,12 @@ pub async fn write_text(text: &str) -> Result<(), String> {
         .spawn()
         .map_err(|e| format!("cannot start xclip: {e}"))?;
     let mut stdin = child.stdin.take().ok_or("xclip stdin unavailable")?;
-    stdin
-        .write_all(text.as_bytes())
-        .await
-        .map_err(|e| e.to_string())?;
+    if let Err(error) = stdin.write_all(text.as_bytes()).await {
+        drop(stdin);
+        let _ = child.kill().await;
+        let _ = child.wait().await;
+        return Err(error.to_string());
+    }
     drop(stdin);
     let status = child.wait().await.map_err(|e| e.to_string())?;
     if status.success() {
@@ -45,10 +47,12 @@ pub async fn read_text() -> Result<String, String> {
         .await;
     if let Err(error) = read_result {
         let _ = child.kill().await;
+        let _ = child.wait().await;
         return Err(error.to_string());
     }
     if bytes.len() > MAX_CLIPBOARD_BYTES {
         let _ = child.kill().await;
+        let _ = child.wait().await;
         return Err("desktop clipboard text exceeds the 128 KiB limit".into());
     }
     let status = child.wait().await.map_err(|e| e.to_string())?;

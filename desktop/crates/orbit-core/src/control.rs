@@ -45,5 +45,7 @@ pub struct StatusReply {
     #[serde(default)]
     pub device_status: Vec<DeviceStatus>,
     #[serde(default)]
+    pub remote_control_enabled: bool,
+    #[serde(default)]
     pub pending: Option<PendingPairing>,
 }

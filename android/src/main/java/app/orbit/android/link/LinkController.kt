@@ -19,6 +19,7 @@ import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import app.orbit.android.core.Packet
 import app.orbit.android.core.Pairing
+import app.orbit.android.remote.OrbitRemoteControlService
 import java.io.File
 import java.io.IOException
 import java.io.OutputStream
@@ -93,6 +94,7 @@ private sealed interface Command {
     data class AcceptIncomingFile(val uri: Uri) : Command
     data object RejectIncomingFile : Command
     data object SendClipboard : Command
+    data class SendRemoteInput(val body: JSONObject) : Command
     data class SendNotification(val packageName: String, val title: String, val text: String, val postedAt: Long) : Command
     data class FileSendFailed(val transferId: String) : Command
 }
@@ -121,6 +123,8 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
     val clipboardStatus: StateFlow<String?> = mutableClipboardStatus.asStateFlow()
     private val mutableRemoteDeviceStatus = MutableStateFlow<RemoteDeviceStatus?>(null)
     val remoteDeviceStatus: StateFlow<RemoteDeviceStatus?> = mutableRemoteDeviceStatus.asStateFlow()
+    private val mutableRemoteControlStatus = MutableStateFlow<String?>(null)
+    val remoteControlStatus: StateFlow<String?> = mutableRemoteControlStatus.asStateFlow()
 
     val lastHost: String get() = prefs.getString("host", "") ?: ""
     val lastPort: String get() = prefs.getString("port", "17160") ?: "17160"
@@ -172,6 +176,17 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
     fun acceptIncomingFile(uri: Uri) = post(Command.AcceptIncomingFile(uri))
     fun rejectIncomingFile() = post(Command.RejectIncomingFile)
     fun sendClipboard() = post(Command.SendClipboard)
+    fun sendRemoteInput(action: String, dx: Int = 0, dy: Int = 0, button: Int = 1) =
+        post(Command.SendRemoteInput(JSONObject().put("action", action).put("dx", dx).put("dy", dy).put("button", button)))
+
+    fun sendRemoteScroll(direction: String, amount: Int = 1) =
+        post(Command.SendRemoteInput(JSONObject().put("action", "scroll").put("direction", direction).put("amount", amount)))
+
+    fun sendRemoteText(text: String) =
+        post(Command.SendRemoteInput(JSONObject().put("action", "type").put("text", text)))
+
+    fun sendRemoteKey(key: String) =
+        post(Command.SendRemoteInput(JSONObject().put("action", "key").put("key", key)))
     fun sendNotification(packageName: String, title: String, text: String, postedAt: Long) =
         post(Command.SendNotification(packageName, title, text, postedAt))
 
@@ -256,6 +271,7 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
         var pingSentAt = 0L
         var timer: Job? = null
         var telemetryJob: Job? = null
+        val remoteCommandTimes = java.util.ArrayDeque<Long>()
         var outgoingFile: OutgoingFile? = null
         var receivingFile: ReceivingFile? = null
 
@@ -350,6 +366,32 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
                                     storageFreeBytes = free,
                                     updatedAt = packet.body.optLong("updatedAt"),
                                 )
+                            }
+                            "orbit.remote.command" -> {
+                                val now = System.currentTimeMillis()
+                                while (remoteCommandTimes.peekFirst()?.let { now - it >= 1_000 } == true) {
+                                    remoteCommandTimes.removeFirst()
+                                }
+                                val rateLimited = remoteCommandTimes.size >= 30
+                                if (!rateLimited) remoteCommandTimes.addLast(now)
+                                val service = OrbitRemoteControlService.instance
+                                val error = when {
+                                    rateLimited -> "Remote command rate limit exceeded"
+                                    service == null -> "Enable Orbit remote input in Android Accessibility settings"
+                                    else -> service.executeRemoteCommand(packet.body)
+                                }
+                                val ok = !rateLimited && service != null && error == null
+                                mutableRemoteControlStatus.value = if (ok) "Remote action executed" else error.orEmpty()
+                                send(Packet.create("orbit.remote.result", JSONObject()
+                                    .put("ok", ok)
+                                    .put("reason", error ?: "")))
+                            }
+                            "orbit.remote.result" -> {
+                                mutableRemoteControlStatus.value = if (packet.body.optBoolean("ok")) {
+                                    "Desktop remote action completed"
+                                } else {
+                                    packet.body.optString("reason", "Remote action failed")
+                                }
                             }
                             "orbit.notification.display" -> {
                                 val title = packet.body.optString("title").take(512)
@@ -597,6 +639,10 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
                                     .put("text", text)
                                     .put("postedAt", event.command.postedAt)))
                             }
+                        }
+
+                        is Command.SendRemoteInput -> if (mutableState.value is LinkState.Connected) {
+                            send(Packet.create("orbit.remote.input", event.command.body))
                         }
 
                         Command.SendClipboard -> if (mutableState.value is LinkState.Connected) {

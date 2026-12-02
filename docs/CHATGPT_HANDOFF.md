@@ -133,12 +133,25 @@ Physical large-file testing, SAF provider compatibility, disk-full behavior, and
 
 ## Phase 2.3 (follow-up branch): clipboard, notifications, and device telemetry
 
-Implemented on `feature/orbit-phase-2-clipboard-telemetry`, pending CI and review:
+Merged into `main` in PR #7:
 - Clipboard sync is explicitly user-triggered from Android or Linux CLI; no background clipboard scraping. Text is limited to 128 KiB. Android uses `ClipboardManager`; Linux Mint XFCE uses `xclip`. CLI: `orbitctl send-clipboard <device-id>`.
-- Android notification forwarding uses a dedicated `NotificationListenerService`. The user must explicitly enable Orbit under Android Notification Access settings. Notifications are forwarded only to the paired desktop; the desktop displays them with `notify-send`. No notification contents are persisted by Orbit.
+- Android notification forwarding uses a dedicated `NotificationListenerService`. The user must explicitly enable Orbit under Android Notification Access settings. Phone notifications are forwarded to the paired desktop and displayed with `notify-send`. Linux-originated notifications can be sent manually to Android with `orbitctl notify <device-id> <title> <message>`; Android requires its notification display permission. Orbit does not monitor the Linux desktop's entire notification bus or persist notification contents.
 - Android sends model, Android version, battery percentage/charging state, storage total/free, and update time on connection and once per minute while connected.
 - Desktop sends Linux platform, distribution name, optional battery percentage/charging state, and update time to Android. The desktop control status JSON includes the latest phone telemetry.
 
 The Debian package adds `xclip` and `libnotify-bin` as runtime dependencies. Clipboard and notification payloads use fixed-size limits and subprocess argument arrays (no shell interpolation).
 
-Remote control remains the final major feature and is not implemented yet. It will require explicit desktop opt-in and Android Accessibility permission, with a narrow command allowlist and a visible active-session indicator.
+Remote control is under review in PR #9. It requires explicit desktop opt-in and Android Accessibility permission, with a narrow command allowlist and a visible in-app status message.
+
+
+## Phase 2.4 (follow-up branch): opt-in remote control
+
+Under review in PR #9 on `feature/orbit-phase-2-remote-control-mainline`:
+- Android provides a touchpad that sends relative pointer movement, click, and scroll actions to the paired Linux desktop.
+- Linux accepts phone-originated input only after the user explicitly runs `orbitctl remote-enable`. The setting defaults to disabled and resets to disabled when the daemon restarts. `orbitctl remote-disable` revokes it immediately.
+- Desktop input is executed through `xdotool` argument arrays, never a shell. Actions are allowlisted (relative pointer movement, left/middle/right click, bounded scroll, a fixed key allowlist, and bounded text entry) and rate-limited to 30 events per second.
+- Desktop can send `back`, `home`, `tap`, and `text` commands to Android with `orbitctl remote <device-id> ...`.
+- Android executes desktop-originated commands only when the user has explicitly enabled Orbit's AccessibilityService in Android settings. Supported actions are back/home, tap, swipe, and text into the currently focused field.
+- The AccessibilityService does not capture, inspect, or transmit screen contents. Remote actions require the existing paired TLS session.
+
+Remote control remains subject to physical-device acceptance on the owner's Linux Mint X11 desktop and Android 15 phone. In particular, verify X11 availability, pointer scaling, touchpad behavior, accessibility settings, and disable/re-enable behavior after daemon restart.
