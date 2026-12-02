@@ -159,16 +159,16 @@ async fn pairing_then_reconnect_then_unpair() {
     phone
         .send("orbit.pair", json!({ "action": "accept" }))
         .await;
+    let status_packet = phone.recv().await;
+    assert_eq!(status_packet.kind, "orbit.device.status");
+    assert_eq!(status_packet.body["deviceId"], state.identity.device_id());
+
     phone.send("orbit.ping", json!({ "n": 1 })).await;
     let pong = phone.recv().await;
     assert_eq!(pong.kind, "orbit.ping");
     assert_eq!(pong.body["n"], 1);
     assert!(state.is_trusted(&phone_id.fingerprint()));
     assert!(state.pending_info().is_none());
-
-    let status_packet = phone.recv().await;
-    assert_eq!(status_packet.kind, "orbit.device.status");
-    assert_eq!(status_packet.body["deviceId"], state.identity.device_id());
 
     state
         .send_to_device(
