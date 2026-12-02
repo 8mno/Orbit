@@ -1,6 +1,6 @@
 use std::process::Stdio;
 
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
 
 pub const MAX_CLIPBOARD_BYTES: usize = 128 * 1024;
@@ -28,18 +28,31 @@ pub async fn write_text(text: &str) -> Result<(), String> {
 }
 
 pub async fn read_text() -> Result<String, String> {
-    let output = Command::new("xclip")
+    let mut child = Command::new("xclip")
         .args(["-selection", "clipboard", "-o"])
-        .output()
-        .await
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
         .map_err(|e| format!("cannot read desktop clipboard: {e}"))?;
-    if !output.status.success() {
-        return Err("xclip could not read the desktop clipboard".into());
+    let mut stdout = child.stdout.take().ok_or("xclip stdout unavailable")?;
+    let mut bytes = Vec::with_capacity(MAX_CLIPBOARD_BYTES + 1);
+    let read_result = stdout
+        .take((MAX_CLIPBOARD_BYTES + 1) as u64)
+        .read_to_end(&mut bytes)
+        .await;
+    if let Err(error) = read_result {
+        let _ = child.kill().await;
+        return Err(error.to_string());
     }
-    if output.stdout.len() > MAX_CLIPBOARD_BYTES {
+    if bytes.len() > MAX_CLIPBOARD_BYTES {
+        let _ = child.kill().await;
         return Err("desktop clipboard text exceeds the 128 KiB limit".into());
     }
-    String::from_utf8(output.stdout).map_err(|_| "desktop clipboard is not valid UTF-8".into())
+    let status = child.wait().await.map_err(|e| e.to_string())?;
+    if !status.success() {
+        return Err("xclip could not read the desktop clipboard".into());
+    }
+    String::from_utf8(bytes).map_err(|_| "desktop clipboard is not valid UTF-8".into())
 }
 
 #[cfg(test)]
