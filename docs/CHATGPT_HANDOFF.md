@@ -133,7 +133,7 @@ Physical large-file testing, SAF provider compatibility, disk-full behavior, and
 
 ## Phase 2.3 (follow-up branch): clipboard, notifications, and device telemetry
 
-Implemented on `feature/orbit-phase-2-clipboard-telemetry`, pending CI and review:
+Merged into `main` in PR #7:
 - Clipboard sync is explicitly user-triggered from Android or Linux CLI; no background clipboard scraping. Text is limited to 128 KiB. Android uses `ClipboardManager`; Linux Mint XFCE uses `xclip`. CLI: `orbitctl send-clipboard <device-id>`.
 - Android notification forwarding uses a dedicated `NotificationListenerService`. The user must explicitly enable Orbit under Android Notification Access settings. Notifications are forwarded only to the paired desktop; the desktop displays them with `notify-send`. No notification contents are persisted by Orbit.
 - Android sends model, Android version, battery percentage/charging state, storage total/free, and update time on connection and once per minute while connected.
@@ -141,12 +141,12 @@ Implemented on `feature/orbit-phase-2-clipboard-telemetry`, pending CI and revie
 
 The Debian package adds `xclip` and `libnotify-bin` as runtime dependencies. Clipboard and notification payloads use fixed-size limits and subprocess argument arrays (no shell interpolation).
 
-Remote control remains the final major feature and is not implemented yet. It will require explicit desktop opt-in and Android Accessibility permission, with a narrow command allowlist and a visible active-session indicator.
+Remote control is under review in PR #9. It requires explicit desktop opt-in and Android Accessibility permission, with a narrow command allowlist and a visible in-app status message.
 
 
 ## Phase 2.4 (follow-up branch): opt-in remote control
 
-Implemented on `feature/orbit-phase-2-remote-control`, pending CI and review:
+Under review in PR #9 on `feature/orbit-phase-2-remote-control-mainline`:
 - Android provides a touchpad that sends relative pointer movement, click, and scroll actions to the paired Linux desktop.
 - Linux accepts phone-originated input only after the user explicitly runs `orbitctl remote-enable`. The setting defaults to disabled and resets to disabled when the daemon restarts. `orbitctl remote-disable` revokes it immediately.
 - Desktop input is executed through `xdotool` argument arrays, never a shell. Actions are allowlisted (relative pointer movement, left/middle/right click, bounded scroll, a fixed key allowlist, and bounded text entry) and rate-limited to 30 events per second.
