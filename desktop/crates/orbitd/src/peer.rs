@@ -172,6 +172,7 @@ where
                     if let Some(transfer) = transfers.remove(transfer_id) {
                         transfer.cancel().await;
                     }
+                    state.resolve_outgoing_result(transfer_id, false);
                 }
                 "orbit.file.accept" if trusted => {
                     let transfer_id = packet.body["transferId"].as_str().unwrap_or("");
@@ -180,6 +181,7 @@ where
                 "orbit.file.reject" if trusted => {
                     let transfer_id = packet.body["transferId"].as_str().unwrap_or("");
                     state.resolve_outgoing_transfer(transfer_id, false);
+                    state.resolve_outgoing_result(transfer_id, false);
                 }
                 "orbit.file.result" if trusted => {
                     let transfer_id = packet.body["transferId"].as_str().unwrap_or("");
