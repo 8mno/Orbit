@@ -39,7 +39,7 @@ fn main() -> ExitCode {
             "Remote input enabled until the daemon restarts.",
         ),
         ["remote-disable"] => command("remote-disable", "Remote input disabled."),
-        ["remote", id, action] if action == "back" || action == "home" => {
+        ["remote", id, action] if *action == "back" || *action == "home" => {
             command(&format!("remote {id} {action}"), "Remote command queued.")
         }
         ["remote", id, "tap", x, y] => {
