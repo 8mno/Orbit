@@ -5,7 +5,7 @@ use std::process::ExitCode;
 use orbit_core::{paths, StatusReply};
 
 const USAGE: &str =
-    "usage: orbitctl status | accept | reject | unpair <device id> | send-file <device id> <path> | send-clipboard <device id> | remote-enable | remote-disable | remote <device-id> back|home|tap <x> <y>|text <text>";
+    "usage: orbitctl status | accept | reject | unpair <device id> | send-file <device id> <path> | send-clipboard <device id> | remote-enable | remote-disable | remote <device-id> back|home|tap <x> <y>|swipe <x1> <y1> <x2> <y2> [duration]|text <text>";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -37,6 +37,12 @@ fn main() -> ExitCode {
         }
         ["remote", id, "tap", x, y] => {
             command(&format!("remote {id} tap {x} {y}"), "Remote tap queued.")
+        }
+        ["remote", id, "swipe", x1, y1, x2, y2] => {
+            command(&format!("remote {id} swipe {x1} {y1} {x2} {y2}"), "Remote swipe queued.")
+        }
+        ["remote", id, "swipe", x1, y1, x2, y2, duration] => {
+            command(&format!("remote {id} swipe {x1} {y1} {x2} {y2} {duration}"), "Remote swipe queued.")
         }
         ["remote", id, "text", text @ ..] => {
             command(&format!("remote {id} text {}", text.join(" ")), "Remote text queued.")
