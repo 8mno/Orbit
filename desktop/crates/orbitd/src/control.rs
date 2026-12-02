@@ -87,7 +87,10 @@ pub async fn handle_control(state: Arc<State>, mut stream: UnixStream) -> Result
                     None
                 }
             }
-            "text" if !remainder.is_empty() && remainder.len() <= 512 => {
+            "text" if !remainder.is_empty()
+                && remainder.len() <= 512
+                && !remainder.chars().any(char::is_control) =>
+            {
                 Some(json!({ "action": "text", "text": remainder }))
             }
             _ => None,
