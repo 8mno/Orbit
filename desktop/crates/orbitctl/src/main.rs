@@ -1,0 +1,97 @@
+use std::io::{Read, Write};
+use std::os::unix::net::UnixStream;
+use std::process::ExitCode;
+
+use orbit_core::{paths, StatusReply};
+
+const USAGE: &str = "usage: orbitctl status | accept | reject | unpair <device id>";
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let result = match args
+        .iter()
+        .map(String::as_str)
+        .collect::<Vec<_>>()
+        .as_slice()
+    {
+        ["status"] => status(),
+        ["accept"] => command(
+            "accept",
+            "Pairing accepted on this device. Confirm on the phone too.",
+        ),
+        ["reject"] => command("reject", "Pairing rejected."),
+        ["unpair", id] => command(&format!("unpair {id}"), "Device unpaired."),
+        _ => {
+            eprintln!("{USAGE}");
+            return ExitCode::from(2);
+        }
+    };
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("orbitctl: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn request(command: &str) -> Result<String, String> {
+    let path = paths::control_socket_path();
+    let mut stream = UnixStream::connect(&path).map_err(|e| {
+        format!(
+            "cannot reach orbitd at {} ({e}); is it running?",
+            path.display()
+        )
+    })?;
+    stream
+        .write_all(format!("{command}\n").as_bytes())
+        .map_err(|e| e.to_string())?;
+    let mut reply = String::new();
+    stream
+        .read_to_string(&mut reply)
+        .map_err(|e| e.to_string())?;
+    Ok(reply.trim().to_string())
+}
+
+fn command(command: &str, success: &str) -> Result<(), String> {
+    let reply = request(command)?;
+    let value: serde_json::Value =
+        serde_json::from_str(&reply).map_err(|e| format!("unexpected reply from orbitd: {e}"))?;
+    if let Some(message) = value["error"].as_str() {
+        return Err(message.to_string());
+    }
+    println!("{success}");
+    Ok(())
+}
+
+fn status() -> Result<(), String> {
+    let reply = request("status")?;
+    let status: StatusReply =
+        serde_json::from_str(&reply).map_err(|e| format!("unexpected reply from orbitd: {e}"))?;
+
+    println!(
+        "Device:       {} ({})",
+        status.device_name, status.device_id
+    );
+    println!("Fingerprint:  {}", status.fingerprint);
+    println!("Port:         {}", status.port);
+    println!("Protocol:     {}", status.protocol_version);
+    if status.paired.is_empty() {
+        println!("Paired:       none");
+    } else {
+        println!("Paired:");
+        for device in &status.paired {
+            println!("  {} ({})", device.name, device.device_id);
+        }
+    }
+    if let Some(pending) = &status.pending {
+        println!();
+        println!(
+            "Pairing request from {} ({})",
+            pending.device_name, pending.device_id
+        );
+        println!("Verification code: {}", pending.code);
+        println!("Compare it with the code on the phone, then run `orbitctl accept` or `orbitctl reject`.");
+    }
+    Ok(())
+}

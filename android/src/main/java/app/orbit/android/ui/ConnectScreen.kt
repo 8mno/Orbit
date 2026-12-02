@@ -1,0 +1,194 @@
+package app.orbit.android.ui
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import app.orbit.android.link.Identity
+import app.orbit.android.link.LinkController
+import app.orbit.android.link.LinkState
+import app.orbit.android.link.PeerInfo
+import app.orbit.android.ui.theme.OrbitColors
+
+@Composable
+fun ConnectScreen(controller: LinkController) {
+    val state by controller.state.collectAsState()
+    var identity by remember { mutableStateOf<Result<Identity>?>(null) }
+    var host by rememberSaveable { mutableStateOf(controller.lastHost) }
+    var port by rememberSaveable { mutableStateOf(controller.lastPort) }
+
+    LaunchedEffect(Unit) {
+        identity = controller.identity()
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .safeDrawingPadding()
+            .verticalScroll(rememberScrollState())
+            .padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        Text("Orbit", style = MaterialTheme.typography.headlineLarge, color = MaterialTheme.colorScheme.onBackground)
+
+        Panel("This phone") {
+            val result = identity
+            when {
+                result == null -> Muted("Creating device identity…")
+                result.isFailure -> Muted("Identity error: ${result.exceptionOrNull()?.message}")
+                else -> {
+                    val own = result.getOrThrow()
+                    Field("Device ID", own.deviceId)
+                    Field("Fingerprint", own.fingerprint.chunked(32).joinToString("\n"))
+                }
+            }
+        }
+
+        val idle = state is LinkState.Idle || state is LinkState.Failed
+        Panel("Desktop") {
+            OutlinedTextField(
+                value = host,
+                onValueChange = { host = it.trim() },
+                label = { Text("IP address") },
+                singleLine = true,
+                enabled = idle,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedTextField(
+                value = port,
+                onValueChange = { port = it.filter(Char::isDigit).take(5) },
+                label = { Text("Port") },
+                singleLine = true,
+                enabled = idle,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            val portNumber = port.toIntOrNull()
+            if (idle) {
+                Button(
+                    enabled = identity?.isSuccess == true && host.isNotEmpty() && portNumber != null,
+                    onClick = { controller.connect(host, portNumber!!) },
+                ) {
+                    Text("Connect")
+                }
+            } else {
+                OutlinedButton(onClick = { controller.disconnect() }) {
+                    Text(if (state is LinkState.Connecting) "Cancel" else "Disconnect")
+                }
+            }
+        }
+
+        when (val current = state) {
+            LinkState.Idle -> Unit
+            LinkState.Connecting -> Panel("Connecting") { Muted("Opening a secure connection…") }
+            is LinkState.Failed -> Panel("Connection failed") { Muted(current.message) }
+
+            is LinkState.NeedsPairing -> Panel("Desktop found") {
+                PeerFields(current.peer)
+                Muted("This desktop is not paired with this phone yet.")
+                Button(onClick = { controller.requestPairing() }) { Text("Pair") }
+            }
+
+            is LinkState.Pairing -> Panel("Pair with ${current.peer.deviceName}") {
+                Muted("Check that this code matches the one on the desktop. Run `orbitctl status` there to see it.")
+                Text(
+                    current.code,
+                    style = MaterialTheme.typography.displaySmall.copy(
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold,
+                    ),
+                    color = OrbitColors.AccentLight,
+                )
+                Muted(
+                    when {
+                        current.youAccepted && current.peerAccepted -> "Pairing…"
+                        current.youAccepted -> "Waiting for the desktop to accept."
+                        current.peerAccepted -> "The desktop accepted. Confirm here if the codes match."
+                        else -> "Confirm here and on the desktop if the codes match."
+                    },
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Button(enabled = !current.youAccepted, onClick = { controller.acceptPairing() }) {
+                        Text("Codes match")
+                    }
+                    OutlinedButton(onClick = { controller.rejectPairing() }) { Text("Cancel") }
+                }
+            }
+
+            is LinkState.Connected -> Panel("Paired with ${current.peer.deviceName}") {
+                PeerFields(current.peer)
+                current.lastPingMs?.let { Muted("Ping reply in $it ms") }
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Button(onClick = { controller.ping() }) { Text("Ping") }
+                    OutlinedButton(onClick = { controller.forget(current.peer.deviceId) }) { Text("Forget") }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PeerFields(peer: PeerInfo) {
+    Field("Name", peer.deviceName)
+    Field("Device ID", peer.deviceId)
+    Field("Fingerprint", peer.fingerprint.chunked(32).joinToString("\n"))
+}
+
+@Composable
+private fun Panel(title: String, content: @Composable () -> Unit) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = OrbitColors.SurfaceRaised),
+        border = BorderStroke(1.dp, OrbitColors.Border),
+    ) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(title, style = MaterialTheme.typography.titleMedium, color = OrbitColors.AccentLight)
+            content()
+        }
+    }
+}
+
+@Composable
+private fun Field(label: String, value: String) {
+    Column {
+        Text(label, style = MaterialTheme.typography.labelMedium, color = OrbitColors.TextMuted)
+        Text(
+            value,
+            style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
+            color = OrbitColors.Text,
+        )
+    }
+}
+
+@Composable
+private fun Muted(text: String) {
+    Text(text, style = MaterialTheme.typography.bodyMedium, color = OrbitColors.TextMuted)
+}
