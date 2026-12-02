@@ -184,7 +184,7 @@ pub async fn send_file(state: &State, device_id: &str, source: &Path) -> Result<
             .as_nanos(),
         std::process::id()
     );
-    let decision = state.begin_outgoing_transfer(transfer_id.clone());
+    let decision = state.begin_outgoing_transfer(device_id.to_string(), transfer_id.clone());
     if let Err(error) = state
         .send_to_device(
             device_id,
@@ -228,7 +228,7 @@ pub async fn send_file(state: &State, device_id: &str, source: &Path) -> Result<
         return Err("file transfer was rejected on the phone".into());
     }
 
-    let result = state.begin_outgoing_result(transfer_id.clone());
+    let result = state.begin_outgoing_result(device_id.to_string(), transfer_id.clone());
     let transfer_result = async {
         let mut file = File::open(source).await.map_err(|e| e.to_string())?;
         let mut offset = 0u64;
