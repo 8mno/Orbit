@@ -600,6 +600,31 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
         }
     }
 
+    private fun localDeviceStatus(identity: Identity): JSONObject {
+        val batteryManager = appContext.getSystemService(Context.BATTERY_SERVICE) as BatteryManager
+        val battery = batteryManager.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+        val batteryIntent = appContext.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        val batteryState = batteryIntent?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
+        val charging = when (batteryState) {
+            BatteryManager.BATTERY_STATUS_CHARGING, BatteryManager.BATTERY_STATUS_FULL -> true
+            BatteryManager.BATTERY_STATUS_DISCHARGING, BatteryManager.BATTERY_STATUS_NOT_CHARGING -> false
+            else -> null
+        }
+        val storage = StatFs(Environment.getDataDirectory().path)
+        val batteryValue: Any = if (battery in 0..100) battery else JSONObject.NULL
+        val chargingValue: Any = charging ?: JSONObject.NULL
+        return JSONObject()
+            .put("deviceId", identity.deviceId)
+            .put("deviceName", (Build.MANUFACTURER + " " + Build.MODEL).trim())
+            .put("platform", "Android")
+            .put("osVersion", "Android " + Build.VERSION.RELEASE)
+            .put("batteryPercent", batteryValue)
+            .put("charging", chargingValue)
+            .put("storageTotalBytes", storage.totalBytes)
+            .put("storageFreeBytes", storage.availableBytes)
+            .put("updatedAt", System.currentTimeMillis())
+    }
+
     private fun discardPartialFile(uri: Uri) {
         runCatching { DocumentsContract.deleteDocument(appContext.contentResolver, uri) }
     }
