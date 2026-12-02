@@ -118,14 +118,20 @@ impl State {
     /// Removes a session only if it is still the current session for that device.
     pub fn unregister_connection(&self, device_id: &str, sender: &mpsc::Sender<Packet>) {
         let mut connections = self.connections.lock().unwrap();
-        if connections.get(device_id).is_some_and(|current| current.same_channel(sender)) {
+        if connections
+            .get(device_id)
+            .is_some_and(|current| current.same_channel(sender))
+        {
             connections.remove(device_id);
         }
     }
 
     pub fn begin_outgoing_transfer(&self, transfer_id: String) -> oneshot::Receiver<bool> {
         let (sender, receiver) = oneshot::channel();
-        self.outgoing_transfers.lock().unwrap().insert(transfer_id, sender);
+        self.outgoing_transfers
+            .lock()
+            .unwrap()
+            .insert(transfer_id, sender);
         receiver
     }
 
@@ -137,7 +143,10 @@ impl State {
 
     pub fn begin_outgoing_result(&self, transfer_id: String) -> oneshot::Receiver<bool> {
         let (sender, receiver) = oneshot::channel();
-        self.outgoing_results.lock().unwrap().insert(transfer_id, sender);
+        self.outgoing_results
+            .lock()
+            .unwrap()
+            .insert(transfer_id, sender);
         receiver
     }
 
@@ -149,9 +158,17 @@ impl State {
 
     /// Queues a packet for the active authenticated session.
     pub async fn send_to_device(&self, device_id: &str, packet: Packet) -> Result<(), String> {
-        let sender = self.connections.lock().unwrap().get(device_id).cloned()
+        let sender = self
+            .connections
+            .lock()
+            .unwrap()
+            .get(device_id)
+            .cloned()
             .ok_or_else(|| "device is not connected".to_string())?;
-        sender.send(packet).await.map_err(|_| "device connection is no longer available".to_string())
+        sender
+            .send(packet)
+            .await
+            .map_err(|_| "device connection is no longer available".to_string())
     }
 
     pub fn status(&self) -> StatusReply {
