@@ -23,8 +23,8 @@ pub struct State {
     trust: Mutex<TrustStore>,
     pending: Mutex<Option<Pending>>,
     connections: Mutex<HashMap<String, mpsc::Sender<Packet>>>,
-    outgoing_transfers: Mutex<HashMap<String, oneshot::Sender<bool>>>,
-    outgoing_results: Mutex<HashMap<String, oneshot::Sender<bool>>>,
+    outgoing_transfers: Mutex<HashMap<String, (String, oneshot::Sender<bool>)>>,
+    outgoing_results: Mutex<HashMap<String, (String, oneshot::Sender<bool>)>>,
 }
 
 impl State {
@@ -126,33 +126,58 @@ impl State {
         }
     }
 
-    pub fn begin_outgoing_transfer(&self, transfer_id: String) -> oneshot::Receiver<bool> {
+    pub fn begin_outgoing_transfer(&self, device_id: String, transfer_id: String) -> oneshot::Receiver<bool> {
         let (sender, receiver) = oneshot::channel();
         self.outgoing_transfers
             .lock()
             .unwrap()
-            .insert(transfer_id, sender);
+            .insert(transfer_id, (device_id, sender));
         receiver
     }
 
     pub fn resolve_outgoing_transfer(&self, transfer_id: &str, accepted: bool) {
-        if let Some(sender) = self.outgoing_transfers.lock().unwrap().remove(transfer_id) {
+        if let Some((_, sender)) = self.outgoing_transfers.lock().unwrap().remove(transfer_id) {
             let _ = sender.send(accepted);
         }
     }
 
-    pub fn begin_outgoing_result(&self, transfer_id: String) -> oneshot::Receiver<bool> {
+    pub fn begin_outgoing_result(&self, device_id: String, transfer_id: String) -> oneshot::Receiver<bool> {
         let (sender, receiver) = oneshot::channel();
         self.outgoing_results
             .lock()
             .unwrap()
-            .insert(transfer_id, sender);
+            .insert(transfer_id, (device_id, sender));
         receiver
     }
 
     pub fn resolve_outgoing_result(&self, transfer_id: &str, success: bool) {
-        if let Some(sender) = self.outgoing_results.lock().unwrap().remove(transfer_id) {
+        if let Some((_, sender)) = self.outgoing_results.lock().unwrap().remove(transfer_id) {
             let _ = sender.send(success);
+        }
+    }
+
+    pub fn cancel_transfers_for_device(&self, device_id: &str) {
+        let mut approvals = self.outgoing_transfers.lock().unwrap();
+        let approval_ids: Vec<String> = approvals.iter()
+            .filter(|(_, (owner, _))| owner == device_id)
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in approval_ids {
+            if let Some((_, sender)) = approvals.remove(&id) {
+                let _ = sender.send(false);
+            }
+        }
+        drop(approvals);
+
+        let mut results = self.outgoing_results.lock().unwrap();
+        let result_ids: Vec<String> = results.iter()
+            .filter(|(_, (owner, _))| owner == device_id)
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in result_ids {
+            if let Some((_, sender)) = results.remove(&id) {
+                let _ = sender.send(false);
+            }
         }
     }
 
