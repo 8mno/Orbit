@@ -7,6 +7,6 @@ pub mod paths;
 mod packet;
 mod reader;
 
-pub use control::{PairedDevice, StatusReply};
+pub use control::{PairedDevice, PendingPairing, StatusReply};
 pub use packet::{Error, Packet, PROTOCOL_VERSION};
 pub use reader::{PacketReader, MAX_PACKET_SIZE};

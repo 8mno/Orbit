@@ -8,6 +8,8 @@ mod error;
 mod identity;
 mod trust;
 
+pub mod pairing;
+
 pub mod tls;
 
 pub use error::{Error, Result};

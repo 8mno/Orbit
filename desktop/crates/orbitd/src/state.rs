@@ -1,0 +1,117 @@
+use std::sync::Mutex;
+
+use orbit_core::{PairedDevice, PendingPairing, StatusReply, PROTOCOL_VERSION};
+use orbit_net::pairing::verification_code;
+use orbit_net::{Identity, TrustStore};
+use tokio::sync::oneshot;
+
+struct Pending {
+    info: PendingPairing,
+    decision: Option<oneshot::Sender<bool>>,
+}
+
+/// Another pairing request is already waiting for the user.
+#[derive(Debug)]
+pub struct Busy;
+
+/// Daemon state shared by all connections and the control socket.
+pub struct State {
+    pub identity: Identity,
+    pub device_name: String,
+    pub port: u16,
+    trust: Mutex<TrustStore>,
+    pending: Mutex<Option<Pending>>,
+}
+
+impl State {
+    pub fn new(identity: Identity, device_name: String, port: u16, trust: TrustStore) -> Self {
+        State {
+            identity,
+            device_name,
+            port,
+            trust: Mutex::new(trust),
+            pending: Mutex::new(None),
+        }
+    }
+
+    pub fn is_trusted(&self, fingerprint: &str) -> bool {
+        self.trust.lock().unwrap().is_trusted(fingerprint)
+    }
+
+    /// Registers a pairing request from the peer with the given certificate fingerprint.
+    /// Returns the verification code and a receiver for the user's decision on this device.
+    pub fn begin_pairing(
+        &self,
+        fingerprint: &str,
+        device_name: &str,
+    ) -> Result<(String, oneshot::Receiver<bool>), Busy> {
+        let mut pending = self.pending.lock().unwrap();
+        if pending.is_some() {
+            return Err(Busy);
+        }
+        let code = verification_code(&self.identity.fingerprint(), fingerprint);
+        let (tx, rx) = oneshot::channel();
+        *pending = Some(Pending {
+            info: PendingPairing {
+                device_id: fingerprint[..32].to_string(),
+                device_name: device_name.to_string(),
+                code: code.clone(),
+            },
+            decision: Some(tx),
+        });
+        Ok((code, rx))
+    }
+
+    pub fn end_pairing(&self) {
+        *self.pending.lock().unwrap() = None;
+    }
+
+    pub fn pending_info(&self) -> Option<PendingPairing> {
+        self.pending
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(|p| p.info.clone())
+    }
+
+    /// Answers the pending pairing request on behalf of the user.
+    pub fn decide(&self, accept: bool) -> Result<(), String> {
+        let mut pending = self.pending.lock().unwrap();
+        let pending = pending.as_mut().ok_or("no pairing request is pending")?;
+        let sender = pending
+            .decision
+            .take()
+            .ok_or("the request was already answered")?;
+        sender
+            .send(accept)
+            .map_err(|_| "the device disconnected".to_string())
+    }
+
+    pub fn add_trusted(&self, device: PairedDevice) -> orbit_net::Result<()> {
+        let mut trust = self.trust.lock().unwrap();
+        trust.add(device);
+        trust.save()
+    }
+
+    /// Removes a paired device; returns whether it existed.
+    pub fn unpair(&self, device_id: &str) -> orbit_net::Result<bool> {
+        let mut trust = self.trust.lock().unwrap();
+        let removed = trust.remove(device_id);
+        if removed {
+            trust.save()?;
+        }
+        Ok(removed)
+    }
+
+    pub fn status(&self) -> StatusReply {
+        StatusReply {
+            device_id: self.identity.device_id(),
+            device_name: self.device_name.clone(),
+            fingerprint: self.identity.fingerprint(),
+            protocol_version: PROTOCOL_VERSION,
+            port: self.port,
+            paired: self.trust.lock().unwrap().devices().to_vec(),
+            pending: self.pending_info(),
+        }
+    }
+}

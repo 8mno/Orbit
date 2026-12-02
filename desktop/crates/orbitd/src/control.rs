@@ -1,0 +1,54 @@
+use std::sync::Arc;
+
+use serde_json::json;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::UnixStream;
+
+use crate::peer::BoxError;
+use crate::state::State;
+
+/// Serves one request on the control socket: a single command line, a single JSON reply line.
+pub async fn handle_control(state: Arc<State>, mut stream: UnixStream) -> Result<(), BoxError> {
+    let mut buf = [0u8; 256];
+    let n = stream.read(&mut buf).await?;
+    let command = String::from_utf8_lossy(&buf[..n]).trim().to_string();
+
+    let reply = execute(&state, &command);
+    stream.write_all(reply.as_bytes()).await?;
+    stream.write_all(b"\n").await?;
+    stream.shutdown().await?;
+    Ok(())
+}
+
+/// Commands: `status`, `accept`, `reject`, `unpair <device id>`.
+pub fn execute(state: &State, command: &str) -> String {
+    let mut parts = command.split_whitespace();
+    match (parts.next(), parts.next(), parts.next()) {
+        (Some("status"), None, None) => {
+            serde_json::to_string(&state.status()).unwrap_or_else(|e| error(&e.to_string()))
+        }
+        (Some("accept"), None, None) => answer(state.decide(true)),
+        (Some("reject"), None, None) => answer(state.decide(false)),
+        (Some("unpair"), Some(id), None) => match state.unpair(id) {
+            Ok(true) => ok(),
+            Ok(false) => error("no paired device with that id"),
+            Err(e) => error(&e.to_string()),
+        },
+        _ => error("unknown command"),
+    }
+}
+
+fn answer(result: Result<(), String>) -> String {
+    match result {
+        Ok(()) => ok(),
+        Err(message) => error(&message),
+    }
+}
+
+fn ok() -> String {
+    json!({ "ok": true }).to_string()
+}
+
+fn error(message: &str) -> String {
+    json!({ "error": message }).to_string()
+}

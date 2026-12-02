@@ -15,12 +15,16 @@ import javax.net.ssl.TrustManager
 import javax.net.ssl.X509KeyManager
 import javax.net.ssl.X509TrustManager
 
-/** What the desktop told us about itself, plus the fingerprint of the certificate it presented. */
+/**
+ * What the desktop told us about itself, plus the fingerprint of the certificate it presented.
+ * [paired] is whether the desktop currently considers this phone paired.
+ */
 data class PeerInfo(
     val deviceId: String,
     val deviceName: String,
     val protocolVersion: Int,
     val fingerprint: String,
+    val paired: Boolean,
 )
 
 /**
@@ -31,45 +35,57 @@ data class PeerInfo(
  */
 object OrbitLink {
     private const val CONNECT_TIMEOUT_MS = 5_000
-    private const val READ_TIMEOUT_MS = 10_000
+    private const val IDENTITY_TIMEOUT_MS = 10_000
 
     /** Connects, completes the handshake and reads the desktop's `orbit.identity` packet. */
-    fun connect(identity: Identity, host: String, port: Int): PeerInfo {
+    fun connect(identity: Identity, host: String, port: Int): OrbitSession {
         val context = SSLContext.getInstance("TLSv1.3")
         context.init(
             arrayOf<KeyManager>(IdentityKeyManager(identity)),
             arrayOf<TrustManager>(AcceptAnyServer),
             null,
         )
-        context.socketFactory.createSocket().use { raw ->
-            val socket = raw as SSLSocket
+        val socket = context.socketFactory.createSocket() as SSLSocket
+        try {
             socket.connect(InetSocketAddress(host, port), CONNECT_TIMEOUT_MS)
-            socket.soTimeout = READ_TIMEOUT_MS
+            socket.soTimeout = IDENTITY_TIMEOUT_MS
+            socket.keepAlive = true
             socket.enabledProtocols = arrayOf("TLSv1.3")
             socket.startHandshake()
             val fingerprint = fingerprintOf(socket.session.peerCertificates[0])
-            return readIdentity(socket, fingerprint)
+            val reader = PacketReader()
+            val peer = readIdentity(socket, reader, fingerprint)
+            socket.soTimeout = 0
+            return OrbitSession(socket, peer, reader)
+        } catch (e: Throwable) {
+            try {
+                socket.close()
+            } catch (_: IOException) {
+            }
+            throw e
         }
     }
 
-    private fun readIdentity(socket: Socket, fingerprint: String): PeerInfo {
-        val reader = PacketReader()
+    private fun readIdentity(socket: Socket, reader: PacketReader, fingerprint: String): PeerInfo {
         val input = socket.getInputStream()
         val buffer = ByteArray(4096)
         while (true) {
+            val packet = reader.next()
+            if (packet != null) {
+                if (packet.type != "orbit.identity") {
+                    throw IOException("unexpected first packet: ${packet.type}")
+                }
+                return PeerInfo(
+                    deviceId = packet.body.optString("deviceId"),
+                    deviceName = packet.body.optString("deviceName"),
+                    protocolVersion = packet.body.optInt("protocolVersion"),
+                    fingerprint = fingerprint,
+                    paired = packet.body.optBoolean("paired"),
+                )
+            }
             val n = input.read(buffer)
             if (n < 0) throw IOException("the desktop closed the connection before identifying itself")
             reader.push(buffer, n)
-            val packet = reader.next() ?: continue
-            if (packet.type != "orbit.identity") {
-                throw IOException("unexpected first packet: ${packet.type}")
-            }
-            return PeerInfo(
-                deviceId = packet.body.optString("deviceId"),
-                deviceName = packet.body.optString("deviceName"),
-                protocolVersion = packet.body.optInt("protocolVersion"),
-                fingerprint = fingerprint,
-            )
         }
     }
 
