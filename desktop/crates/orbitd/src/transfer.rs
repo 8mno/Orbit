@@ -37,9 +37,25 @@ impl IncomingTransfer {
         let home = std::env::var_os("HOME").ok_or("HOME is not set")?;
         let directory = PathBuf::from(home).join("Downloads").join("Orbit");
         fs::create_dir_all(&directory).await.map_err(|e| e.to_string())?;
+        Self::create_in(&directory, transfer_id, name, size, sha256).await
+    }
 
+    async fn create_in(
+        directory: &Path,
+        transfer_id: &str,
+        name: &str,
+        size: u64,
+        sha256: &str,
+    ) -> Result<Self, String> {
+        validate_transfer_id(transfer_id)?;
+        if size > MAX_FILE_SIZE {
+            return Err("file exceeds the 2 GiB transfer limit".into());
+        }
+        if sha256.len() != 64 || !sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err("invalid SHA-256 digest".into());
+        }
         let safe_name = sanitize_file_name(name)?;
-        let destination_path = unique_destination(&directory, &safe_name);
+        let destination_path = unique_destination(directory, &safe_name);
         let temporary_path = directory.join(format!(".{transfer_id}.part"));
         let file = OpenOptions::new()
             .write(true)
@@ -248,7 +264,11 @@ fn unique_destination(directory: &Path, name: &str) -> PathBuf {
 
 #[cfg(test)]
 mod tests {
-    use super::{sanitize_file_name, validate_transfer_id};
+    use super::{sanitize_file_name, validate_transfer_id, IncomingTransfer};
+    use base64::engine::general_purpose::STANDARD;
+    use base64::Engine;
+    use sha2::{Digest, Sha256};
+    use std::path::PathBuf;
 
     #[test]
     fn file_names_are_reduced_to_safe_leaf_names() {
@@ -264,5 +284,39 @@ mod tests {
         assert!(validate_transfer_id("").is_err());
         assert!(validate_transfer_id("../bad").is_err());
         assert!(validate_transfer_id(&"a".repeat(65)).is_err());
+    }
+
+    #[tokio::test]
+    async fn incoming_transfer_checks_offsets_and_sha256_before_commit() {
+        let directory = PathBuf::from(std::env::temp_dir()).join(format!("orbit-transfer-test-{}", std::process::id()));
+        let _ = tokio::fs::remove_dir_all(&directory).await;
+        tokio::fs::create_dir_all(&directory).await.unwrap();
+        let bytes = b"Orbit transfer integrity test";
+        let digest = format!("{:x}", Sha256::digest(bytes));
+        let mut transfer = IncomingTransfer::create_in(
+            &directory, "test-1", "../safe.txt", bytes.len() as u64, &digest,
+        ).await.unwrap();
+
+        assert!(transfer.write_chunk(1, &STANDARD.encode(bytes)).await.is_err());
+        transfer.write_chunk(0, &STANDARD.encode(bytes)).await.unwrap();
+        let destination = transfer.finish().await.unwrap();
+        assert_eq!(destination.file_name().unwrap(), "safe.txt");
+        assert_eq!(tokio::fs::read(&destination).await.unwrap(), bytes);
+        tokio::fs::remove_dir_all(&directory).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn incoming_transfer_rejects_a_bad_digest() {
+        let directory = PathBuf::from(std::env::temp_dir()).join(format!("orbit-transfer-bad-hash-{}", std::process::id()));
+        let _ = tokio::fs::remove_dir_all(&directory).await;
+        tokio::fs::create_dir_all(&directory).await.unwrap();
+        let bytes = b"not the expected digest";
+        let mut transfer = IncomingTransfer::create_in(
+            &directory, "test-2", "bad.txt", bytes.len() as u64, &"0".repeat(64),
+        ).await.unwrap();
+        transfer.write_chunk(0, &STANDARD.encode(bytes)).await.unwrap();
+        assert!(transfer.finish().await.is_err());
+        assert!(std::fs::read_dir(&directory).unwrap().next().is_none());
+        tokio::fs::remove_dir_all(&directory).await.unwrap();
     }
 }
