@@ -17,7 +17,10 @@ pub async fn write_text(text: &str) -> Result<(), String> {
         .spawn()
         .map_err(|e| format!("cannot start xclip: {e}"))?;
     let mut stdin = child.stdin.take().ok_or("xclip stdin unavailable")?;
-    stdin.write_all(text.as_bytes()).await.map_err(|e| e.to_string())?;
+    stdin
+        .write_all(text.as_bytes())
+        .await
+        .map_err(|e| e.to_string())?;
     drop(stdin);
     let status = child.wait().await.map_err(|e| e.to_string())?;
     if status.success() {
