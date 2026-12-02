@@ -1,9 +1,10 @@
+use std::collections::HashMap;
 use std::sync::Mutex;
 
-use orbit_core::{PairedDevice, PendingPairing, StatusReply, PROTOCOL_VERSION};
+use orbit_core::{Packet, PairedDevice, PendingPairing, StatusReply, PROTOCOL_VERSION};
 use orbit_net::pairing::verification_code;
 use orbit_net::{Identity, TrustStore};
-use tokio::sync::oneshot;
+use tokio::sync::{mpsc, oneshot};
 
 struct Pending {
     info: PendingPairing,
@@ -21,6 +22,9 @@ pub struct State {
     pub port: u16,
     trust: Mutex<TrustStore>,
     pending: Mutex<Option<Pending>>,
+    connections: Mutex<HashMap<String, mpsc::Sender<Packet>>>,
+    outgoing_transfers: Mutex<HashMap<String, (String, oneshot::Sender<bool>)>>,
+    outgoing_results: Mutex<HashMap<String, (String, oneshot::Sender<bool>)>>,
 }
 
 impl State {
@@ -31,6 +35,9 @@ impl State {
             port,
             trust: Mutex::new(trust),
             pending: Mutex::new(None),
+            connections: Mutex::new(HashMap::new()),
+            outgoing_transfers: Mutex::new(HashMap::new()),
+            outgoing_results: Mutex::new(HashMap::new()),
         }
     }
 
@@ -101,6 +108,105 @@ impl State {
             trust.save()?;
         }
         Ok(removed)
+    }
+
+    /// Registers the active authenticated session for a paired device.
+    pub fn register_connection(&self, device_id: String, sender: mpsc::Sender<Packet>) {
+        self.connections.lock().unwrap().insert(device_id, sender);
+    }
+
+    /// Removes a session only if it is still the current session for that device.
+    pub fn unregister_connection(&self, device_id: &str, sender: &mpsc::Sender<Packet>) -> bool {
+        let mut connections = self.connections.lock().unwrap();
+        if connections
+            .get(device_id)
+            .is_some_and(|current| current.same_channel(sender))
+        {
+            connections.remove(device_id);
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn begin_outgoing_transfer(
+        &self,
+        device_id: String,
+        transfer_id: String,
+    ) -> oneshot::Receiver<bool> {
+        let (sender, receiver) = oneshot::channel();
+        self.outgoing_transfers
+            .lock()
+            .unwrap()
+            .insert(transfer_id, (device_id, sender));
+        receiver
+    }
+
+    pub fn resolve_outgoing_transfer(&self, transfer_id: &str, accepted: bool) {
+        if let Some((_, sender)) = self.outgoing_transfers.lock().unwrap().remove(transfer_id) {
+            let _ = sender.send(accepted);
+        }
+    }
+
+    pub fn begin_outgoing_result(
+        &self,
+        device_id: String,
+        transfer_id: String,
+    ) -> oneshot::Receiver<bool> {
+        let (sender, receiver) = oneshot::channel();
+        self.outgoing_results
+            .lock()
+            .unwrap()
+            .insert(transfer_id, (device_id, sender));
+        receiver
+    }
+
+    pub fn resolve_outgoing_result(&self, transfer_id: &str, success: bool) {
+        if let Some((_, sender)) = self.outgoing_results.lock().unwrap().remove(transfer_id) {
+            let _ = sender.send(success);
+        }
+    }
+
+    pub fn cancel_transfers_for_device(&self, device_id: &str) {
+        let mut approvals = self.outgoing_transfers.lock().unwrap();
+        let approval_ids: Vec<String> = approvals
+            .iter()
+            .filter(|(_, (owner, _))| owner == device_id)
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in approval_ids {
+            if let Some((_, sender)) = approvals.remove(&id) {
+                let _ = sender.send(false);
+            }
+        }
+        drop(approvals);
+
+        let mut results = self.outgoing_results.lock().unwrap();
+        let result_ids: Vec<String> = results
+            .iter()
+            .filter(|(_, (owner, _))| owner == device_id)
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in result_ids {
+            if let Some((_, sender)) = results.remove(&id) {
+                let _ = sender.send(false);
+            }
+        }
+    }
+
+    /// Queues a packet for the active authenticated session.
+    pub async fn send_to_device(&self, device_id: &str, packet: Packet) -> Result<(), String> {
+        let sender = self
+            .connections
+            .lock()
+            .unwrap()
+            .get(device_id)
+            .cloned()
+            .ok_or_else(|| "device is not connected".to_string())?;
+        sender
+            .send(packet)
+            .await
+            .map_err(|_| "device connection is no longer available".to_string())
     }
 
     pub fn status(&self) -> StatusReply {

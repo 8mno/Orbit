@@ -165,6 +165,18 @@ async fn pairing_then_reconnect_then_unpair() {
     assert_eq!(pong.body["n"], 1);
     assert!(state.is_trusted(&phone_id.fingerprint()));
     assert!(state.pending_info().is_none());
+
+    state
+        .send_to_device(
+            &phone_id.device_id(),
+            Packet::new("orbit.ping", json!({ "fromDesktop": true })),
+        )
+        .await
+        .unwrap();
+    let desktop_packet = phone.recv().await;
+    assert_eq!(desktop_packet.kind, "orbit.ping");
+    assert_eq!(desktop_packet.body["fromDesktop"], true);
+
     let saved = TrustStore::load(dir.join("trusted.json")).unwrap();
     assert!(saved.is_trusted(&phone_id.fingerprint()));
     drop(phone);

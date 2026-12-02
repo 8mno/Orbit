@@ -2,11 +2,18 @@ package app.orbit.android.link
 
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
+import android.util.Base64
+import android.provider.DocumentsContract
+import android.provider.OpenableColumns
 import app.orbit.android.core.Packet
 import app.orbit.android.core.Pairing
 import java.io.File
 import java.io.IOException
+import java.io.OutputStream
+import java.security.MessageDigest
+import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -40,6 +47,18 @@ sealed interface LinkState {
     data class Failed(val message: String) : LinkState
 }
 
+data class IncomingFileOffer(val transferId: String, val name: String, val size: Long, val sha256: String)
+private data class OutgoingFile(val transferId: String, val uri: Uri, val name: String, val size: Long, val sha256: String)
+private data class ReceivingFile(
+    val offer: IncomingFileOffer,
+    val uri: Uri,
+    val output: OutputStream,
+    val digest: MessageDigest = MessageDigest.getInstance("SHA-256"),
+    var received: Long = 0,
+)
+private const val MAX_TRANSFER_SIZE = 2L * 1024 * 1024 * 1024
+private const val FILE_CHUNK_SIZE = 128 * 1024
+
 private sealed interface Command {
     data object RequestPairing : Command
     data object Accept : Command
@@ -47,6 +66,10 @@ private sealed interface Command {
     data object Ping : Command
     data object Disconnect : Command
     data object PairingTimeout : Command
+    data class SendFile(val uri: Uri) : Command
+    data class AcceptIncomingFile(val uri: Uri) : Command
+    data object RejectIncomingFile : Command
+    data class FileSendFailed(val transferId: String) : Command
 }
 
 private sealed interface Event {
@@ -67,6 +90,8 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
 
     private val mutableState = MutableStateFlow<LinkState>(LinkState.Idle)
     val state: StateFlow<LinkState> = mutableState.asStateFlow()
+    private val mutableIncomingFileOffer = MutableStateFlow<IncomingFileOffer?>(null)
+    val incomingFileOffer: StateFlow<IncomingFileOffer?> = mutableIncomingFileOffer.asStateFlow()
 
     val lastHost: String get() = prefs.getString("host", "") ?: ""
     val lastPort: String get() = prefs.getString("port", "17160") ?: "17160"
@@ -114,6 +139,9 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
     fun rejectPairing() = post(Command.Reject)
 
     fun ping() = post(Command.Ping)
+    fun sendFile(uri: Uri) = post(Command.SendFile(uri))
+    fun acceptIncomingFile(uri: Uri) = post(Command.AcceptIncomingFile(uri))
+    fun rejectIncomingFile() = post(Command.RejectIncomingFile)
 
     fun disconnect() {
         reconnectRequested = false
@@ -160,6 +188,30 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
         if (!reconnectRequested) mutableState.value = LinkState.Idle
     }
 
+    private suspend fun prepareOutgoingFile(uri: Uri): OutgoingFile = withContext(Dispatchers.IO) {
+        val resolver = appContext.contentResolver
+        var name = "file"
+        resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) name = cursor.getString(0) ?: name
+        }
+        name = name.substringAfterLast('/').substringAfterLast('\\').filterNot { it.isISOControl() }.take(128)
+        if (name.isBlank()) throw IOException("Invalid filename")
+        val digest = MessageDigest.getInstance("SHA-256")
+        var size = 0L
+        resolver.openInputStream(uri)?.use { input ->
+            val buffer = ByteArray(FILE_CHUNK_SIZE)
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                size += count
+                if (size > MAX_TRANSFER_SIZE) throw IOException("File exceeds the 2 GiB transfer limit")
+                digest.update(buffer, 0, count)
+            }
+        } ?: throw IOException("Cannot open selected file")
+        val hash = digest.digest().joinToString("") { "%02x".format(it) }
+        OutgoingFile(UUID.randomUUID().toString(), uri, name, size, hash)
+    }
+
     private suspend fun handle(identity: Identity, session: OrbitSession, queue: Channel<Command>) {
         val peer = session.peer
         val incoming = session.startReading(scope)
@@ -171,6 +223,8 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
         var code = ""
         var pingSentAt = 0L
         var timer: Job? = null
+        var outgoingFile: OutgoingFile? = null
+        var receivingFile: ReceivingFile? = null
 
         mutableState.value =
             if (trust.isTrusted(peer.fingerprint)) LinkState.Connected(peer, null) else LinkState.NeedsPairing(peer)
@@ -226,6 +280,126 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
                                         LinkState.Connected(current.peer, System.currentTimeMillis() - pingSentAt)
                                 }
                             }
+                            "orbit.file.offer" -> {
+                                if (mutableState.value !is LinkState.Connected || mutableIncomingFileOffer.value != null || receivingFile != null) {
+                                    send(Packet.create("orbit.file.reject", JSONObject()
+                                        .put("transferId", packet.body.optString("transferId"))
+                                        .put("reason", "Another file transfer is active")))
+                                } else {
+                                    val offer = IncomingFileOffer(
+                                        transferId = packet.body.optString("transferId"),
+                                        name = packet.body.optString("name"),
+                                        size = packet.body.optLong("size", -1),
+                                        sha256 = packet.body.optString("sha256"),
+                                    )
+                                    if (offer.transferId.isBlank() || offer.transferId.length > 64 ||
+                                        offer.name.isBlank() || offer.name.length > 128 ||
+                                        offer.size !in 0..MAX_TRANSFER_SIZE ||
+                                        !offer.sha256.matches(Regex("[0-9a-fA-F]{64}"))) {
+                                        send(Packet.create("orbit.file.reject", JSONObject()
+                                            .put("transferId", offer.transferId)
+                                            .put("reason", "Invalid file offer")))
+                                    } else {
+                                        mutableIncomingFileOffer.value = offer
+                                    }
+                                }
+                            }
+                            "orbit.file.chunk" -> {
+                                val active = receivingFile
+                                val transferId = packet.body.optString("transferId")
+                                val offset = packet.body.optLong("offset", -1)
+                                if (active == null || active.offer.transferId != transferId || offset != active.received) {
+                                    send(Packet.create("orbit.file.reject", JSONObject()
+                                        .put("transferId", transferId)
+                                        .put("reason", "Unexpected file chunk")))
+                                } else {
+                                    try {
+                                        val bytes = Base64.decode(packet.body.optString("data"), Base64.NO_WRAP)
+                                        if (bytes.isEmpty() || bytes.size > FILE_CHUNK_SIZE ||
+                                            active.received + bytes.size > active.offer.size) {
+                                            throw IOException("Invalid file chunk size")
+                                        }
+                                        active.output.write(bytes)
+                                        active.digest.update(bytes)
+                                        active.received += bytes.size
+                                    } catch (e: Exception) {
+                                        runCatching { active.output.close() }
+                                        discardPartialFile(active.uri)
+                                        receivingFile = null
+                                        send(Packet.create("orbit.file.reject", JSONObject()
+                                            .put("transferId", transferId)
+                                            .put("reason", e.message ?: "File write failed")))
+                                    }
+                                }
+                            }
+                            "orbit.file.complete" -> {
+                                val transferId = packet.body.optString("transferId")
+                                val active = receivingFile
+                                if (active != null && active.offer.transferId == transferId) {
+                                    val actualHash = active.digest.digest().joinToString("") { "%02x".format(it) }
+                                    val closeOk = runCatching { active.output.close() }.isSuccess
+                                    val ok = active.received == active.offer.size &&
+                                        actualHash.equals(active.offer.sha256, true) && closeOk
+                                    if (!ok) discardPartialFile(active.uri)
+                                    receivingFile = null
+                                    send(Packet.create("orbit.file.result", JSONObject()
+                                        .put("transferId", transferId)
+                                        .put("ok", ok)
+                                        .put("reason", if (ok) "" else "File size or SHA-256 verification failed")))
+                                }
+                            }
+                            "orbit.file.accept" -> {
+                                val outgoing = outgoingFile
+                                if (outgoing != null && outgoing.transferId == packet.body.optString("transferId")) {
+                                    scope.launch(Dispatchers.IO) {
+                                        try {
+                                            appContext.contentResolver.openInputStream(outgoing.uri)?.use { input ->
+                                                val buffer = ByteArray(FILE_CHUNK_SIZE)
+                                                var offset = 0L
+                                                while (true) {
+                                                    val count = input.read(buffer)
+                                                    if (count < 0) break
+                                                    if (offset + count > outgoing.size) throw IOException("Selected file changed during transfer")
+                                                    val data = Base64.encodeToString(buffer, 0, count, Base64.NO_WRAP)
+                                                    session.send(Packet.create("orbit.file.chunk", JSONObject()
+                                                        .put("transferId", outgoing.transferId)
+                                                        .put("offset", offset)
+                                                        .put("data", data)))
+                                                    offset += count
+                                                }
+                                                if (offset != outgoing.size) throw IOException("Selected file changed during transfer")
+                                            } ?: throw IOException("Cannot open selected file")
+                                            session.send(Packet.create("orbit.file.complete", JSONObject()
+                                                .put("transferId", outgoing.transferId)))
+                                        } catch (_: Exception) {
+                                            runCatching { session.send(Packet.create("orbit.file.cancel", JSONObject()
+                                                .put("transferId", outgoing.transferId))) }
+                                            queue.trySend(Command.FileSendFailed(outgoing.transferId))
+                                        }
+                                    }
+                                }
+                            }
+                            "orbit.file.reject", "orbit.file.result" -> {
+                                val transferId = packet.body.optString("transferId")
+                                if (outgoingFile?.transferId == transferId) outgoingFile = null
+                                if (receivingFile?.offer?.transferId == transferId) {
+                                    runCatching { receivingFile?.output?.close() }
+                                    receivingFile?.uri?.let(::discardPartialFile)
+                                    receivingFile = null
+                                }
+                            }
+                            "orbit.file.cancel" -> {
+                                val transferId = packet.body.optString("transferId")
+                                if (receivingFile?.offer?.transferId == transferId) {
+                                    runCatching { receivingFile?.output?.close() }
+                                    receivingFile?.uri?.let(::discardPartialFile)
+                                    receivingFile = null
+                                }
+                                if (outgoingFile?.transferId == transferId) outgoingFile = null
+                                if (mutableIncomingFileOffer.value?.transferId == transferId) {
+                                    mutableIncomingFileOffer.value = null
+                                }
+                            }
                         }
                     }
 
@@ -271,6 +445,51 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
                             fail("Pairing timed out")
                             return
                         }
+                        is Command.SendFile -> if (mutableState.value is LinkState.Connected && outgoingFile == null) {
+                            try {
+                                val outgoing = prepareOutgoingFile(event.command.uri)
+                                outgoingFile = outgoing
+                                send(Packet.create("orbit.file.offer", JSONObject()
+                                    .put("transferId", outgoing.transferId)
+                                    .put("name", outgoing.name)
+                                    .put("size", outgoing.size)
+                                    .put("sha256", outgoing.sha256)))
+                            } catch (e: Exception) {
+                                fail("Cannot send file: ${describe(e)}")
+                            }
+                        }
+
+                        is Command.AcceptIncomingFile -> {
+                            val offer = mutableIncomingFileOffer.value
+                            if (offer != null && receivingFile == null) {
+                                try {
+                                    val output = appContext.contentResolver.openOutputStream(event.command.uri, "w")
+                                        ?: throw IOException("Cannot open destination")
+                                    receivingFile = ReceivingFile(offer, event.command.uri, output)
+                                    mutableIncomingFileOffer.value = null
+                                    send(Packet.create("orbit.file.accept", JSONObject().put("transferId", offer.transferId)))
+                                } catch (e: Exception) {
+                                    send(Packet.create("orbit.file.reject", JSONObject()
+                                        .put("transferId", offer.transferId)
+                                        .put("reason", describe(e))))
+                                    mutableIncomingFileOffer.value = null
+                                }
+                            }
+                        }
+
+                        Command.RejectIncomingFile -> {
+                            val offer = mutableIncomingFileOffer.value
+                            if (offer != null) {
+                                send(Packet.create("orbit.file.reject", JSONObject()
+                                    .put("transferId", offer.transferId)
+                                    .put("reason", "Rejected by user")))
+                                mutableIncomingFileOffer.value = null
+                            }
+                        }
+
+                        is Command.FileSendFailed -> {
+                            if (outgoingFile?.transferId == event.command.transferId) outgoingFile = null
+                        }
                     }
                 }
             }
@@ -278,6 +497,17 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
             fail("Connection error: ${describe(e)}")
         } finally {
             timer?.cancel()
+            receivingFile?.let {
+                runCatching { it.output.close() }
+                discardPartialFile(it.uri)
+            }
+            receivingFile = null
+            mutableIncomingFileOffer.value = null
+            outgoingFile = null
         }
+    }
+
+    private fun discardPartialFile(uri: Uri) {
+        runCatching { DocumentsContract.deleteDocument(appContext.contentResolver, uri) }
     }
 }

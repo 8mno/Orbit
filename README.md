@@ -6,7 +6,7 @@ Target environment: Linux Mint 21.3 XFCE and Android 15. No accounts, cloud serv
 
 ## Current status
 
-**Phase 1 (secure connection and pairing) and Phase 1d (desktop control window and Debian packaging) are merged into `main`.**
+**Phase 1 (secure connection and pairing), Phase 1d (desktop control window and Debian packaging), and Phase 2.1 (LAN discovery and Android connection service) are merged into `main`. Phase 2.2 (two-way file transfer) is under review in PR #6.**
 
 Implemented:
 - TLS 1.3 mutual authentication using per-device EC P-256 certificates.
@@ -16,10 +16,13 @@ Implemented:
 - Rust desktop daemon (`orbitd`) and CLI (`orbitctl`).
 - Lightweight GTK3 desktop control window for daemon status, pairing approval/rejection, and unpairing.
 - Debian package build for Linux Mint, including a systemd user service and XDG autostart.
+- Desktop DNS-SD/mDNS advertisement as `_orbit._tcp.local.` and Android nearby-desktop discovery.
+- Android connected-device foreground service and capped exponential-backoff reconnection.
+- Two-way file transfer implementation in PR #6: Android file picker and save prompt, desktop `orbitctl send-file`, 128 KiB chunks, 2 GiB cap, SHA-256 verification, and temporary-file cleanup.
 
-Not implemented yet: file/link/text transfer, clipboard sync, notification sync, battery reporting, mDNS discovery, automatic reconnect, and remote input. The current desktop UI does not pretend these features exist.
+Clipboard sync, notification sync, battery/device telemetry, and remote control are not implemented yet.
 
-Real-device Android/Linux interoperability and GTK launch on the owner's Linux Mint machine still require manual testing. Green CI is not a substitute for that acceptance test.
+Real-device Android/Linux interoperability, discovery over the owner's Wi-Fi, background survival on HiOS, and physical file-transfer behavior still require manual testing. Green CI is not a substitute for that acceptance test.
 
 ## Repository layout
 
@@ -66,10 +69,13 @@ orbitctl status
 orbitctl accept
 orbitctl reject
 orbitctl unpair <device-id>
+orbitctl send-file <device-id> "/path/to/file"
 orbit-ui
 ```
 
-Orbit listens on TCP port `17160`. Pairing requires approval on both devices.
+Orbit listens on TCP port `17160`. Pairing requires approval on both devices. Android discovery uses local DNS-SD/mDNS; if multicast is blocked by the router, the desktop can still be connected by entering its IP address manually.
+
+The file-transfer implementation in PR #6 saves phone-originated files to `~/Downloads/Orbit/`. Desktop-originated transfers require the phone user to approve the offer and choose a destination.
 
 ## Build Android
 

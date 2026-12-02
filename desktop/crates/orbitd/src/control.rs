@@ -1,6 +1,8 @@
 use std::sync::Arc;
 
+use crate::transfer::send_file;
 use serde_json::json;
+use std::path::Path;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::UnixStream;
 
@@ -9,11 +11,24 @@ use crate::state::State;
 
 /// Serves one request on the control socket: a single command line, a single JSON reply line.
 pub async fn handle_control(state: Arc<State>, mut stream: UnixStream) -> Result<(), BoxError> {
-    let mut buf = [0u8; 256];
+    let mut buf = [0u8; 4096];
     let n = stream.read(&mut buf).await?;
     let command = String::from_utf8_lossy(&buf[..n]).trim().to_string();
 
-    let reply = execute(&state, &command);
+    let reply = if let Some(arguments) = command.strip_prefix("send-file ") {
+        let mut parts = arguments.splitn(2, ' ');
+        match (parts.next(), parts.next()) {
+            (Some(device_id), Some(path)) if !device_id.is_empty() && !path.is_empty() => {
+                match send_file(&state, device_id, Path::new(path)).await {
+                    Ok(()) => ok(),
+                    Err(message) => error(&message),
+                }
+            }
+            _ => error("usage: send-file <device id> <path>"),
+        }
+    } else {
+        execute(&state, &command)
+    };
     stream.write_all(reply.as_bytes()).await?;
     stream.write_all(b"\n").await?;
     stream.shutdown().await?;

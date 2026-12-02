@@ -95,7 +95,7 @@ No fake battery, storage, activity, file-transfer, clipboard, notification, or r
 
 ## Phase 2.1 (PR #5): LAN discovery and persistent connection
 
-Implemented on `feature/orbit-phase-2-discovery-service`:
+Merged to `main` in PR #5 (merge commit `3663652d86fabccc848e9a681bbbdec9e9755141`):
 - Desktop daemon advertises `_orbit._tcp.local.` using DNS-SD/mDNS and includes protocol version 1.
 - Android uses `NsdManager` to discover Orbit desktops on the current LAN and lets the user select the advertised host and port.
 - Android starts a connected-device foreground service from the explicit Connect action. The service holds the application process in the foreground while the controller owns the socket.
@@ -113,3 +113,19 @@ CI cannot prove Wi-Fi multicast routing, Android NSD behavior, HiOS background s
 - Phase 2.2: bounded, integrity-checked two-way file transfer.
 - Phase 2.3: user-initiated clipboard sync, notification-listener bridge, and device/battery telemetry.
 - Phase 2.4: opt-in remote input with explicit Android AccessibilityService enablement and a narrow desktop input bridge.
+
+
+## Phase 2.2 (PR #6): two-way file transfer
+
+Implemented in open PR #6 on `feature/orbit-phase-2-file-transfer-v2`:
+- Android can select and send a file to the paired Linux desktop.
+- Linux desktop can send a file to Android with `orbitctl send-file <device-id> <path>`.
+- Desktop receives into `~/Downloads/Orbit/`; Android uses the Storage Access Framework and asks the user to choose a destination for desktop-originated files.
+- Transfer protocol uses offers, explicit accept/reject, 128 KiB chunks, ordered offsets, a 2 GiB cap, temporary files, and SHA-256 integrity verification.
+- Desktop outbound packet delivery uses a bounded channel to apply backpressure instead of buffering an entire file in memory.
+- Desktop CLI waits for phone acceptance and final integrity result.
+- Tests cover safe filenames, bounded transfer IDs, chunk ordering, SHA-256 verification, and server-initiated packets on paired sessions.
+
+See `docs/FILE_TRANSFER_PROTOCOL.md` for the packet contract and acceptance cases.
+
+Physical large-file testing, SAF provider compatibility, disk-full behavior, and interrupted-transfer behavior remain to be validated on the owner's actual devices.

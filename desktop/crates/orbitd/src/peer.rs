@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::error::Error;
 use std::sync::Arc;
 use std::time::Duration;
@@ -7,10 +8,12 @@ use orbit_net::tls;
 use serde_json::json;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpStream;
+use tokio::sync::mpsc;
 use tokio::time::timeout;
 use tokio_rustls::TlsAcceptor;
 
 use crate::state::State;
+use crate::transfer::{IncomingTransfer, MAX_FILE_SIZE};
 
 pub type BoxError = Box<dyn Error + Send + Sync>;
 
@@ -37,6 +40,17 @@ where
     S: AsyncRead + AsyncWrite + Unpin,
 {
     let mut trusted = state.is_trusted(fingerprint);
+    let device_id = fingerprint[..32].to_string();
+    let (outbound_tx, mut outbound_rx) = mpsc::channel(8);
+    let _connection = ConnectionGuard {
+        state: state.clone(),
+        device_id: device_id.clone(),
+        sender: outbound_tx.clone(),
+    };
+    if trusted {
+        state.register_connection(device_id.clone(), outbound_tx.clone());
+    }
+
     let identity = Packet::new(
         "orbit.identity",
         json!({
@@ -49,14 +63,26 @@ where
     send(stream, &identity).await?;
 
     let mut reader = PacketReader::new();
+    let mut transfers: HashMap<String, IncomingTransfer> = HashMap::new();
     let mut buf = [0u8; 4096];
     loop {
         let n = if trusted {
-            stream.read(&mut buf).await?
+            tokio::select! {
+                read = stream.read(&mut buf) => read?,
+                outbound = outbound_rx.recv() => {
+                    if let Some(packet) = outbound {
+                        send(stream, &packet).await?;
+                    }
+                    continue;
+                }
+            }
         } else {
             timeout(UNPAIRED_IDLE_TIMEOUT, stream.read(&mut buf)).await??
         };
         if n == 0 {
+            for (_, transfer) in transfers.drain() {
+                transfer.cancel().await;
+            }
             return Ok(());
         }
         reader.push(&buf[..n]);
@@ -66,6 +92,7 @@ where
                     let name = sanitize_name(packet.body["deviceName"].as_str().unwrap_or(""));
                     if run_pairing(state, stream, &mut reader, fingerprint, &name).await? {
                         trusted = true;
+                        state.register_connection(device_id.clone(), outbound_tx.clone());
                     } else {
                         return Ok(());
                     }
@@ -73,8 +100,145 @@ where
                 "orbit.ping" if trusted => {
                     send(stream, &Packet::new("orbit.ping", packet.body)).await?;
                 }
+                "orbit.file.offer" if trusted => {
+                    let transfer_id = packet.body["transferId"].as_str().unwrap_or("");
+                    let name = packet.body["name"].as_str().unwrap_or("");
+                    let size = packet.body["size"].as_u64().unwrap_or(MAX_FILE_SIZE + 1);
+                    let sha256 = packet.body["sha256"].as_str().unwrap_or("");
+                    let response = if transfers.len() >= 2 {
+                        Err("too many active file transfers".to_string())
+                    } else {
+                        IncomingTransfer::create(transfer_id, name, size, sha256).await
+                    };
+                    match response {
+                        Ok(transfer) => {
+                            transfers.insert(transfer_id.to_string(), transfer);
+                            send(
+                                stream,
+                                &Packet::new(
+                                    "orbit.file.accept",
+                                    json!({
+                                        "transferId": transfer_id,
+                                    }),
+                                ),
+                            )
+                            .await?;
+                        }
+                        Err(error) => {
+                            send(
+                                stream,
+                                &Packet::new(
+                                    "orbit.file.reject",
+                                    json!({
+                                        "transferId": transfer_id,
+                                        "reason": error,
+                                    }),
+                                ),
+                            )
+                            .await?;
+                        }
+                    }
+                }
+                "orbit.file.chunk" if trusted => {
+                    let transfer_id = packet.body["transferId"].as_str().unwrap_or("");
+                    let offset = packet.body["offset"].as_u64().unwrap_or(u64::MAX);
+                    let data = packet.body["data"].as_str().unwrap_or("");
+                    let result = match transfers.get_mut(transfer_id) {
+                        Some(transfer) => transfer.write_chunk(offset, data).await,
+                        None => Err("unknown file transfer".to_string()),
+                    };
+                    if let Err(error) = result {
+                        if let Some(transfer) = transfers.remove(transfer_id) {
+                            transfer.cancel().await;
+                        }
+                        send(
+                            stream,
+                            &Packet::new(
+                                "orbit.file.reject",
+                                json!({
+                                    "transferId": transfer_id,
+                                    "reason": error,
+                                }),
+                            ),
+                        )
+                        .await?;
+                    }
+                }
+                "orbit.file.complete" if trusted => {
+                    let transfer_id = packet.body["transferId"].as_str().unwrap_or("");
+                    let result = match transfers.remove(transfer_id) {
+                        Some(transfer) => transfer.finish().await,
+                        None => Err("unknown file transfer".to_string()),
+                    };
+                    match result {
+                        Ok(path) => {
+                            eprintln!(
+                                "orbitd: received file from {}: {}",
+                                device_id,
+                                path.display()
+                            );
+                            send(stream, &Packet::new("orbit.file.result", json!({
+                                "transferId": transfer_id,
+                                "ok": true,
+                                "name": path.file_name().and_then(|v| v.to_str()).unwrap_or("file"),
+                            }))).await?;
+                        }
+                        Err(error) => {
+                            send(
+                                stream,
+                                &Packet::new(
+                                    "orbit.file.result",
+                                    json!({
+                                        "transferId": transfer_id,
+                                        "ok": false,
+                                        "reason": error,
+                                    }),
+                                ),
+                            )
+                            .await?;
+                        }
+                    }
+                }
+                "orbit.file.cancel" if trusted => {
+                    let transfer_id = packet.body["transferId"].as_str().unwrap_or("");
+                    if let Some(transfer) = transfers.remove(transfer_id) {
+                        transfer.cancel().await;
+                    }
+                    state.resolve_outgoing_result(transfer_id, false);
+                }
+                "orbit.file.accept" if trusted => {
+                    let transfer_id = packet.body["transferId"].as_str().unwrap_or("");
+                    state.resolve_outgoing_transfer(transfer_id, true);
+                }
+                "orbit.file.reject" if trusted => {
+                    let transfer_id = packet.body["transferId"].as_str().unwrap_or("");
+                    state.resolve_outgoing_transfer(transfer_id, false);
+                    state.resolve_outgoing_result(transfer_id, false);
+                }
+                "orbit.file.result" if trusted => {
+                    let transfer_id = packet.body["transferId"].as_str().unwrap_or("");
+                    let success = packet.body["ok"].as_bool().unwrap_or(false);
+                    state.resolve_outgoing_result(transfer_id, success);
+                }
                 _ => {}
             }
+        }
+    }
+}
+
+struct ConnectionGuard {
+    state: Arc<State>,
+    device_id: String,
+    sender: mpsc::Sender<Packet>,
+}
+
+impl Drop for ConnectionGuard {
+    fn drop(&mut self) {
+        if self
+            .state
+            .unregister_connection(&self.device_id, &self.sender)
+        {
+            self.state.cancel_transfers_for_device(&self.device_id);
         }
     }
 }
