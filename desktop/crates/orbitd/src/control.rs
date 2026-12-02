@@ -73,16 +73,14 @@ pub async fn handle_control(state: Arc<State>, mut stream: UnixStream) -> Result
                 };
                 if coordinates.next().is_none() {
                     match (x1, y1, x2, y2, duration) {
-                        (Some(x1), Some(y1), Some(x2), Some(y2), Some(duration)) => {
-                            Some(json!({
-                                "action": "swipe",
-                                "x1": x1,
-                                "y1": y1,
-                                "x2": x2,
-                                "y2": y2,
-                                "duration": duration,
-                            }))
-                        }
+                        (Some(x1), Some(y1), Some(x2), Some(y2), Some(duration)) => Some(json!({
+                            "action": "swipe",
+                            "x1": x1,
+                            "y1": y1,
+                            "x2": x2,
+                            "y2": y2,
+                            "duration": duration,
+                        })),
                         _ => None,
                     }
                 } else {
@@ -97,7 +95,10 @@ pub async fn handle_control(state: Arc<State>, mut stream: UnixStream) -> Result
         if device_id.is_empty() {
             error("usage: remote <device-id> back|home|tap <x> <y>|swipe <x1> <y1> <x2> <y2> [duration]|text <text>")
         } else if let Some(body) = body {
-            match state.send_to_device(device_id, Packet::new("orbit.remote.command", body)).await {
+            match state
+                .send_to_device(device_id, Packet::new("orbit.remote.command", body))
+                .await
+            {
                 Ok(()) => ok(),
                 Err(message) => error(&message),
             }
