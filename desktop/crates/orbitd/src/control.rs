@@ -42,6 +42,69 @@ pub async fn handle_control(state: Arc<State>, mut stream: UnixStream) -> Result
             },
             Err(message) => error(&message),
         }
+    } else if let Some(arguments) = command.strip_prefix("remote ") {
+        let mut parts = arguments.splitn(3, ' ');
+        let device_id = parts.next().unwrap_or("");
+        let action = parts.next().unwrap_or("");
+        let remainder = parts.next().unwrap_or("");
+        let body = match action {
+            "back" | "home" => Some(json!({ "action": action })),
+            "tap" => {
+                let mut coordinates = remainder.split_whitespace();
+                match (
+                    coordinates.next().and_then(|v| v.parse::<i32>().ok()),
+                    coordinates.next().and_then(|v| v.parse::<i32>().ok()),
+                    coordinates.next(),
+                ) {
+                    (Some(x), Some(y), None) => Some(json!({ "action": "tap", "x": x, "y": y })),
+                    _ => None,
+                }
+            }
+            "swipe" => {
+                let mut coordinates = remainder.split_whitespace();
+                let x1 = coordinates.next().and_then(|v| v.parse::<i32>().ok());
+                let y1 = coordinates.next().and_then(|v| v.parse::<i32>().ok());
+                let x2 = coordinates.next().and_then(|v| v.parse::<i32>().ok());
+                let y2 = coordinates.next().and_then(|v| v.parse::<i32>().ok());
+                let duration_text = coordinates.next();
+                let duration = match duration_text {
+                    Some(value) => value.parse::<u64>().ok(),
+                    None => Some(300),
+                };
+                if coordinates.next().is_none() {
+                    match (x1, y1, x2, y2, duration) {
+                        (Some(x1), Some(y1), Some(x2), Some(y2), Some(duration)) => Some(json!({
+                            "action": "swipe",
+                            "x1": x1,
+                            "y1": y1,
+                            "x2": x2,
+                            "y2": y2,
+                            "duration": duration,
+                        })),
+                        _ => None,
+                    }
+                } else {
+                    None
+                }
+            }
+            "text" if !remainder.is_empty() && remainder.len() <= 512 => {
+                Some(json!({ "action": "text", "text": remainder }))
+            }
+            _ => None,
+        };
+        if device_id.is_empty() {
+            error("usage: remote <device-id> back|home|tap <x> <y>|swipe <x1> <y1> <x2> <y2> [duration]|text <text>")
+        } else if let Some(body) = body {
+            match state
+                .send_to_device(device_id, Packet::new("orbit.remote.command", body))
+                .await
+            {
+                Ok(()) => ok(),
+                Err(message) => error(&message),
+            }
+        } else {
+            error("invalid remote command")
+        }
     } else if let Some(arguments) = command.strip_prefix("notify ") {
         let mut parts = arguments.splitn(3, ' ');
         let device_id = parts.next().unwrap_or("");
@@ -87,6 +150,14 @@ pub fn execute(state: &State, command: &str) -> String {
         }
         (Some("accept"), None, None) => answer(state.decide(true)),
         (Some("reject"), None, None) => answer(state.decide(false)),
+        (Some("remote-enable"), None, None) => {
+            state.set_remote_control_enabled(true);
+            ok()
+        }
+        (Some("remote-disable"), None, None) => {
+            state.set_remote_control_enabled(false);
+            ok()
+        }
         (Some("unpair"), Some(id), None) => match state.unpair(id) {
             Ok(true) => ok(),
             Ok(false) => error("no paired device with that id"),
