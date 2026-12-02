@@ -110,7 +110,9 @@ pub async fn handle_control(state: Arc<State>, mut stream: UnixStream) -> Result
         let device_id = parts.next().unwrap_or("");
         let title = parts.next().unwrap_or("");
         let text = parts.next().unwrap_or("");
-        if device_id.is_empty() || title.is_empty() || text.is_empty()
+        if device_id.is_empty()
+            || title.is_empty()
+            || text.is_empty()
             || title.len() > 512
             || text.len() > 8 * 1024
         {
