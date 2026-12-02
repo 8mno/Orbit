@@ -6,7 +6,7 @@ Target environment: Linux Mint 21.3 XFCE and Android 15. No accounts, cloud serv
 
 ## Current status
 
-**Phase 1 (secure connection and pairing), Phase 1d (desktop control window and Debian packaging), and Phase 2.1 (LAN discovery and Android connection service) are merged into `main`. Phase 2.2 (two-way file transfer) and Phase 2.3 (clipboard, notification, and device telemetry) are merged into `main` in PRs #6 and #7. Phase 2.4 (remote control) is under review in PR #9.**
+**Phase 1 (secure connection and pairing), Phase 1d (desktop control window and Debian packaging), and Phase 2.1 (LAN discovery and Android connection service) are merged into `main`. Phase 2.2 (two-way file transfer) and Phase 2.3 (clipboard, notification, and device telemetry) are merged into `main` in PRs #6 and #7. Phase 2.4 (opt-in remote control) is merged into `main` in PR #9.**
 
 Implemented:
 - TLS 1.3 mutual authentication using per-device EC P-256 certificates.
@@ -23,7 +23,7 @@ Implemented:
 - Android notification forwarding to Linux after Notification Access is enabled; Linux can send notifications to Android manually with `orbitctl notify`.
 - Battery, OS, model, and storage telemetry exchanged between paired devices.
 
-Remote control is under review in PR #9. Real-device acceptance remains outstanding for the newly merged features.
+Remote control is implemented and merged. Real-device acceptance remains outstanding for the newly merged features.
 
 Real-device Android/Linux interoperability, discovery over the owner's Wi-Fi, background survival on HiOS, file/clipboard/notification behavior, telemetry accuracy, and remote input still require manual testing. Green CI is not a substitute for that acceptance test.
 
