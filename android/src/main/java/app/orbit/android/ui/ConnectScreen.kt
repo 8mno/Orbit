@@ -1,5 +1,6 @@
 package app.orbit.android.ui
 
+import android.Manifest
 import android.content.Intent
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -56,6 +57,7 @@ fun ConnectScreen(controller: LinkController) {
     val saveFileLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("*/*")) { uri ->
         if (uri != null) controller.acceptIncomingFile(uri) else controller.rejectIncomingFile()
     }
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
     val context = LocalContext.current
     val discovery = remember { DesktopDiscovery(context) }
     val discovered by discovery.devices.collectAsState()
@@ -211,6 +213,9 @@ fun ConnectScreen(controller: LinkController) {
             OutlinedButton(onClick = {
                 context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
             }) { Text("Manage notification access") }
+            OutlinedButton(onClick = {
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }) { Text("Allow Orbit notifications on this phone") }
         }
 
         remoteDeviceStatus?.let { status ->
