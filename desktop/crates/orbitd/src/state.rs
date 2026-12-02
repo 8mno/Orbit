@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
 use orbit_core::{DeviceStatus, Packet, PairedDevice, PendingPairing, StatusReply, PROTOCOL_VERSION};
@@ -26,6 +27,7 @@ pub struct State {
     outgoing_transfers: Mutex<HashMap<String, (String, oneshot::Sender<bool>)>>,
     outgoing_results: Mutex<HashMap<String, (String, oneshot::Sender<bool>)>>,
     device_status: Mutex<HashMap<String, DeviceStatus>>,
+    remote_control_enabled: AtomicBool,
 }
 
 impl State {
@@ -40,6 +42,7 @@ impl State {
             outgoing_transfers: Mutex::new(HashMap::new()),
             outgoing_results: Mutex::new(HashMap::new()),
             device_status: Mutex::new(HashMap::new()),
+            remote_control_enabled: AtomicBool::new(false),
         }
     }
 
@@ -111,6 +114,14 @@ impl State {
             self.device_status.lock().unwrap().remove(device_id);
         }
         Ok(removed)
+    }
+
+    pub fn set_remote_control_enabled(&self, enabled: bool) {
+        self.remote_control_enabled.store(enabled, Ordering::Relaxed);
+    }
+
+    pub fn remote_control_enabled(&self) -> bool {
+        self.remote_control_enabled.load(Ordering::Relaxed)
     }
 
     pub fn update_device_status(&self, status: DeviceStatus) {
@@ -228,6 +239,7 @@ impl State {
             port: self.port,
             paired: self.trust.lock().unwrap().devices().to_vec(),
             device_status: self.device_status.lock().unwrap().values().cloned().collect(),
+            remote_control_enabled: self.remote_control_enabled(),
             pending: self.pending_info(),
         }
     }
