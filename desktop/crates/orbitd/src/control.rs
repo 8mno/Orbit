@@ -39,6 +39,37 @@ pub async fn handle_control(state: Arc<State>, mut stream: UnixStream) -> Result
             },
             Err(message) => error(&message),
         }
+    } else if let Some(arguments) = command.strip_prefix("remote ") {
+        let mut parts = arguments.splitn(3, ' ');
+        let device_id = parts.next().unwrap_or("");
+        let action = parts.next().unwrap_or("");
+        let remainder = parts.next().unwrap_or("");
+        let body = match action {
+            "back" | "home" => Some(json!({ "action": action })),
+            "tap" => {
+                let mut coordinates = remainder.split_whitespace();
+                match (coordinates.next().and_then(|v| v.parse::<i32>().ok()),
+                       coordinates.next().and_then(|v| v.parse::<i32>().ok()),
+                       coordinates.next()) {
+                    (Some(x), Some(y), None) => Some(json!({ "action": "tap", "x": x, "y": y })),
+                    _ => None,
+                }
+            }
+            "text" if !remainder.is_empty() && remainder.len() <= 512 => {
+                Some(json!({ "action": "text", "text": remainder }))
+            }
+            _ => None,
+        };
+        if device_id.is_empty() {
+            error("usage: remote <device-id> back|home|tap <x> <y>|text <text>")
+        } else if let Some(body) = body {
+            match state.send_to_device(device_id, Packet::new("orbit.remote.command", body)).await {
+                Ok(()) => ok(),
+                Err(message) => error(&message),
+            }
+        } else {
+            error("invalid remote command")
+        }
     } else {
         execute(&state, &command)
     };
