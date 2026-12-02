@@ -1,5 +1,7 @@
 package app.orbit.android.link
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -58,6 +60,7 @@ private data class ReceivingFile(
 )
 private const val MAX_TRANSFER_SIZE = 2L * 1024 * 1024 * 1024
 private const val FILE_CHUNK_SIZE = 128 * 1024
+private const val MAX_CLIPBOARD_BYTES = 128 * 1024
 
 private sealed interface Command {
     data object RequestPairing : Command
@@ -69,6 +72,7 @@ private sealed interface Command {
     data class SendFile(val uri: Uri) : Command
     data class AcceptIncomingFile(val uri: Uri) : Command
     data object RejectIncomingFile : Command
+    data object SendClipboard : Command
     data class FileSendFailed(val transferId: String) : Command
 }
 
@@ -92,6 +96,8 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
     val state: StateFlow<LinkState> = mutableState.asStateFlow()
     private val mutableIncomingFileOffer = MutableStateFlow<IncomingFileOffer?>(null)
     val incomingFileOffer: StateFlow<IncomingFileOffer?> = mutableIncomingFileOffer.asStateFlow()
+    private val mutableClipboardStatus = MutableStateFlow<String?>(null)
+    val clipboardStatus: StateFlow<String?> = mutableClipboardStatus.asStateFlow()
 
     val lastHost: String get() = prefs.getString("host", "") ?: ""
     val lastPort: String get() = prefs.getString("port", "17160") ?: "17160"
@@ -142,6 +148,7 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
     fun sendFile(uri: Uri) = post(Command.SendFile(uri))
     fun acceptIncomingFile(uri: Uri) = post(Command.AcceptIncomingFile(uri))
     fun rejectIncomingFile() = post(Command.RejectIncomingFile)
+    fun sendClipboard() = post(Command.SendClipboard)
 
     fun disconnect() {
         reconnectRequested = false
@@ -278,6 +285,27 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
                                 if (current is LinkState.Connected && pingSentAt > 0) {
                                     mutableState.value =
                                         LinkState.Connected(current.peer, System.currentTimeMillis() - pingSentAt)
+                                }
+                            }
+                            "orbit.clipboard.update" -> {
+                                val text = packet.body.optString("text")
+                                if (text.toByteArray(Charsets.UTF_8).size <= MAX_CLIPBOARD_BYTES) {
+                                    val manager = appContext.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                    manager.setPrimaryClip(ClipData.newPlainText("Orbit", text))
+                                    mutableClipboardStatus.value = "Clipboard received from desktop"
+                                    send(Packet.create("orbit.clipboard.result", JSONObject().put("ok", true)))
+                                } else {
+                                    mutableClipboardStatus.value = "Desktop clipboard is too large"
+                                    send(Packet.create("orbit.clipboard.result", JSONObject()
+                                        .put("ok", false)
+                                        .put("reason", "Clipboard exceeds 128 KiB")))
+                                }
+                            }
+                            "orbit.clipboard.result" -> {
+                                mutableClipboardStatus.value = if (packet.body.optBoolean("ok")) {
+                                    "Clipboard sent to desktop"
+                                } else {
+                                    packet.body.optString("reason", "Clipboard sync failed")
                                 }
                             }
                             "orbit.file.offer" -> {
@@ -484,6 +512,19 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
                                     .put("transferId", offer.transferId)
                                     .put("reason", "Rejected by user")))
                                 mutableIncomingFileOffer.value = null
+                            }
+                        }
+                        Command.SendClipboard -> if (mutableState.value is LinkState.Connected) {
+                            val manager = appContext.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                            val text = manager.primaryClip?.takeIf { it.itemCount > 0 }
+                                ?.getItemAt(0)?.coerceToText(appContext)?.toString()
+                            if (text == null) {
+                                mutableClipboardStatus.value = "Clipboard is empty"
+                            } else if (text.toByteArray(Charsets.UTF_8).size > MAX_CLIPBOARD_BYTES) {
+                                mutableClipboardStatus.value = "Clipboard exceeds the 128 KiB limit"
+                            } else {
+                                send(Packet.create("orbit.clipboard.set", JSONObject().put("text", text)))
+                                mutableClipboardStatus.value = "Sending clipboard…"
                             }
                         }
 
