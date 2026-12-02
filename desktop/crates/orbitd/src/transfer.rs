@@ -245,3 +245,24 @@ fn unique_destination(directory: &Path, name: &str) -> PathBuf {
     }
     directory.join(format!("orbit-{}.bin", std::process::id()))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{sanitize_file_name, validate_transfer_id};
+
+    #[test]
+    fn file_names_are_reduced_to_safe_leaf_names() {
+        assert_eq!(sanitize_file_name("../report.txt").unwrap(), "report.txt");
+        assert_eq!(sanitize_file_name("a\\\\b.txt").unwrap(), "ab.txt");
+        assert!(sanitize_file_name("...").is_err());
+        assert!(sanitize_file_name("").is_err());
+    }
+
+    #[test]
+    fn transfer_ids_are_bounded_and_path_safe() {
+        assert!(validate_transfer_id("a1-b2-c3").is_ok());
+        assert!(validate_transfer_id("").is_err());
+        assert!(validate_transfer_id("../bad").is_err());
+        assert!(validate_transfer_id(&"a".repeat(65)).is_err());
+    }
+}
