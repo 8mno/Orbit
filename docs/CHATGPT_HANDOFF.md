@@ -142,3 +142,16 @@ Implemented on `feature/orbit-phase-2-clipboard-telemetry`, pending CI and revie
 The Debian package adds `xclip` and `libnotify-bin` as runtime dependencies. Clipboard and notification payloads use fixed-size limits and subprocess argument arrays (no shell interpolation).
 
 Remote control remains the final major feature and is not implemented yet. It will require explicit desktop opt-in and Android Accessibility permission, with a narrow command allowlist and a visible active-session indicator.
+
+
+## Phase 2.4 (follow-up branch): opt-in remote control
+
+Implemented on `feature/orbit-phase-2-remote-control`, pending CI and review:
+- Android provides a touchpad that sends relative pointer movement, click, and scroll actions to the paired Linux desktop.
+- Linux accepts phone-originated input only after the user explicitly runs `orbitctl remote-enable`. The setting defaults to disabled and resets to disabled when the daemon restarts. `orbitctl remote-disable` revokes it immediately.
+- Desktop input is executed through `xdotool` argument arrays, never a shell. Actions are allowlisted (relative pointer movement, left/middle/right click, bounded scroll, a fixed key allowlist, and bounded text entry) and rate-limited to 30 events per second.
+- Desktop can send `back`, `home`, `tap`, and `text` commands to Android with `orbitctl remote <device-id> ...`.
+- Android executes desktop-originated commands only when the user has explicitly enabled Orbit's AccessibilityService in Android settings. Supported actions are back/home, tap, swipe, and text into the currently focused field.
+- The AccessibilityService does not capture, inspect, or transmit screen contents. Remote actions require the existing paired TLS session.
+
+Remote control remains subject to physical-device acceptance on the owner's Linux Mint X11 desktop and Android 15 phone. In particular, verify X11 availability, pointer scaling, touchpad behavior, accessibility settings, and disable/re-enable behavior after daemon restart.
