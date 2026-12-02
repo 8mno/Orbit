@@ -30,10 +30,13 @@ pub async fn handle_control(state: Arc<State>, mut stream: UnixStream) -> Result
         }
     } else if let Some(device_id) = command.strip_prefix("send-clipboard ") {
         match read_text().await {
-            Ok(text) => match state.send_to_device(
-                device_id,
-                Packet::new("orbit.clipboard.update", json!({ "text": text })),
-            ).await {
+            Ok(text) => match state
+                .send_to_device(
+                    device_id,
+                    Packet::new("orbit.clipboard.update", json!({ "text": text })),
+                )
+                .await
+            {
                 Ok(()) => ok(),
                 Err(message) => error(&message),
             },
