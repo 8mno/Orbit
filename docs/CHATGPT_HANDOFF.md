@@ -95,7 +95,7 @@ No fake battery, storage, activity, file-transfer, clipboard, notification, or r
 
 ## Phase 2.1 (PR #5): LAN discovery and persistent connection
 
-Implemented on `feature/orbit-phase-2-discovery-service`:
+Merged to `main` in PR #5 (merge commit `3663652d86fabccc848e9a681bbbdec9e9755141`):
 - Desktop daemon advertises `_orbit._tcp.local.` using DNS-SD/mDNS and includes protocol version 1.
 - Android uses `NsdManager` to discover Orbit desktops on the current LAN and lets the user select the advertised host and port.
 - Android starts a connected-device foreground service from the explicit Connect action. The service holds the application process in the foreground while the controller owns the socket.
@@ -117,7 +117,7 @@ CI cannot prove Wi-Fi multicast routing, Android NSD behavior, HiOS background s
 
 ## Phase 2.2 (PR #6): two-way file transfer
 
-Implemented on `feature/orbit-phase-2-file-transfer-v2`:
+Implemented in open PR #6 on `feature/orbit-phase-2-file-transfer-v2`:
 - Android can select and send a file to the paired Linux desktop.
 - Linux desktop can send a file to Android with `orbitctl send-file <device-id> <path>`.
 - Desktop receives into `~/Downloads/Orbit/`; Android uses the Storage Access Framework and asks the user to choose a destination for desktop-originated files.
