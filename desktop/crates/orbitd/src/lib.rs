@@ -1,6 +1,7 @@
 //! Orbit daemon: accepts TLS connections from devices, pairs them, and serves paired devices.
 
 pub mod control;
+pub mod clipboard;
 pub mod peer;
 pub mod state;
 pub mod transfer;
