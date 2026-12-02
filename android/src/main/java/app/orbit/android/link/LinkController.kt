@@ -261,22 +261,28 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
             send(Packet.create("orbit.device.status", localDeviceStatus(identity)))
         }
 
-        suspend fun finishIfBothAccepted() {
-            if (!youAccepted || !peerAccepted) return
-            trust.add(PairedDesktop(peer.deviceId, peer.deviceName, peer.fingerprint))
-            timer?.cancel()
-            mutableState.value = LinkState.Connected(peer, null)
-            sendDeviceStatus()
-        }
-
-        if (mutableState.value is LinkState.Connected) {
-            sendDeviceStatus()
+        fun startTelemetry() {
+            if (telemetryJob != null) return
             telemetryJob = scope.launch {
                 while (isActive) {
                     delay(60_000)
                     if (mutableState.value is LinkState.Connected) sendDeviceStatus()
                 }
             }
+        }
+
+        suspend fun finishIfBothAccepted() {
+            if (!youAccepted || !peerAccepted) return
+            trust.add(PairedDesktop(peer.deviceId, peer.deviceName, peer.fingerprint))
+            timer?.cancel()
+            mutableState.value = LinkState.Connected(peer, null)
+            sendDeviceStatus()
+            startTelemetry()
+        }
+
+        if (mutableState.value is LinkState.Connected) {
+            sendDeviceStatus()
+            startTelemetry()
         }
 
         try {
