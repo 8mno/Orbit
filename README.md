@@ -20,7 +20,7 @@ Implemented:
 - Android connected-device foreground service and capped exponential-backoff reconnection.
 - Two-way file transfer implementation in PR #6: Android file picker and save prompt, desktop `orbitctl send-file`, 128 KiB chunks, 2 GiB cap, SHA-256 verification, and temporary-file cleanup.
 
-Remote control is not implemented yet. Clipboard, notification forwarding, and telemetry are still under review and must pass CI before they are considered shipped.
+Remote control implementation is under review in the Phase 2.4 branch. Clipboard, notification forwarding, and telemetry are under review in Phase 2.3.
 
 Real-device Android/Linux interoperability, discovery over the owner's Wi-Fi, background survival on HiOS, and physical file-transfer behavior still require manual testing. Green CI is not a substitute for that acceptance test.
 
@@ -71,12 +71,14 @@ orbitctl reject
 orbitctl unpair <device-id>
 orbitctl send-file <device-id> "/path/to/file"
 orbitctl send-clipboard <device-id>
+orbitctl remote-enable
+orbitctl remote <device-id> back
 orbit-ui
 ```
 
 Orbit listens on TCP port `17160`. Pairing requires approval on both devices. Android discovery uses local DNS-SD/mDNS; if multicast is blocked by the router, the desktop can still be connected by entering its IP address manually.
 
-The file-transfer implementation in PR #6 saves phone-originated files to `~/Downloads/Orbit/`. Desktop-originated transfers require the phone user to approve the offer and choose a destination. Clipboard transfers are user-triggered and limited to 128 KiB. Notification forwarding requires enabling Orbit in Android's Notification Access settings.
+The file-transfer implementation in PR #6 saves phone-originated files to `~/Downloads/Orbit/`. Desktop-originated transfers require the phone user to approve the offer and choose a destination. Clipboard transfers are user-triggered and limited to 128 KiB. Notification forwarding requires enabling Orbit in Android's Notification Access settings. Remote input from phone to desktop is disabled by default and must be explicitly enabled with `orbitctl remote-enable`; it resets to disabled when the daemon restarts. Desktop-to-phone input requires enabling Orbit in Android Accessibility settings.
 
 ## Build Android
 
