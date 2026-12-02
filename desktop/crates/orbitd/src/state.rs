@@ -129,7 +129,11 @@ impl State {
         }
     }
 
-    pub fn begin_outgoing_transfer(&self, device_id: String, transfer_id: String) -> oneshot::Receiver<bool> {
+    pub fn begin_outgoing_transfer(
+        &self,
+        device_id: String,
+        transfer_id: String,
+    ) -> oneshot::Receiver<bool> {
         let (sender, receiver) = oneshot::channel();
         self.outgoing_transfers
             .lock()
@@ -144,7 +148,11 @@ impl State {
         }
     }
 
-    pub fn begin_outgoing_result(&self, device_id: String, transfer_id: String) -> oneshot::Receiver<bool> {
+    pub fn begin_outgoing_result(
+        &self,
+        device_id: String,
+        transfer_id: String,
+    ) -> oneshot::Receiver<bool> {
         let (sender, receiver) = oneshot::channel();
         self.outgoing_results
             .lock()
@@ -161,7 +169,8 @@ impl State {
 
     pub fn cancel_transfers_for_device(&self, device_id: &str) {
         let mut approvals = self.outgoing_transfers.lock().unwrap();
-        let approval_ids: Vec<String> = approvals.iter()
+        let approval_ids: Vec<String> = approvals
+            .iter()
             .filter(|(_, (owner, _))| owner == device_id)
             .map(|(id, _)| id.clone())
             .collect();
@@ -173,7 +182,8 @@ impl State {
         drop(approvals);
 
         let mut results = self.outgoing_results.lock().unwrap();
-        let result_ids: Vec<String> = results.iter()
+        let result_ids: Vec<String> = results
+            .iter()
             .filter(|(_, (owner, _))| owner == device_id)
             .map(|(id, _)| id.clone())
             .collect();
