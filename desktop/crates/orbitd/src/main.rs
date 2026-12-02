@@ -131,7 +131,7 @@ fn start_mdns(state: &State) -> Option<ServiceDaemon> {
         &host,
         local_ip,
         state.port,
-        &[("protocol", "1")],
+        &[("protocol", "1")][..],
     ) {
         Ok(service) => service,
         Err(error) => {
