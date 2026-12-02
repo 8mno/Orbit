@@ -49,3 +49,18 @@ Run this checklist on the owner's Linux Mint 21.3 XFCE desktop and Android 15 Te
 ## Record results
 
 For each step, record Pass / Fail / Not tested, Android build number, Linux kernel version, router model, and relevant daemon logs. Do not report a failed or untested step as verified.
+
+
+## File transfer (PR #6)
+
+1. From Android, choose a small file and send it to the desktop.
+2. Confirm it appears under `~/Downloads/Orbit/` with the expected name and byte-for-byte content.
+3. Send a file larger than 128 KiB to exercise multiple chunks.
+4. Send a zero-byte file and a file with a duplicate name; confirm collision-safe naming.
+5. From Linux, run `orbitctl status` and copy the phone's device ID, then run `orbitctl send-file <device-id> "/path/to/test file.bin"`.
+6. On Android, approve the incoming offer and choose a destination. Confirm the saved file matches the original.
+7. Reject a desktop-originated offer and confirm the CLI reports rejection and no partial file remains.
+8. Interrupt Wi-Fi during a transfer. Confirm the incomplete file is discarded and the connection can reconnect.
+9. Repeat with insufficient phone storage and insufficient desktop storage if practical.
+
+Record the source/destination sizes and SHA-256 values. Do not mark transfer as verified solely because the UI reported completion.
