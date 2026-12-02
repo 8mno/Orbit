@@ -23,6 +23,7 @@ pub struct State {
     trust: Mutex<TrustStore>,
     pending: Mutex<Option<Pending>>,
     connections: Mutex<HashMap<String, mpsc::UnboundedSender<Packet>>>,
+    outgoing_transfers: Mutex<HashMap<String, oneshot::Sender<bool>>>,
 }
 
 impl State {
@@ -34,6 +35,7 @@ impl State {
             trust: Mutex::new(trust),
             pending: Mutex::new(None),
             connections: Mutex::new(HashMap::new()),
+            outgoing_transfers: Mutex::new(HashMap::new()),
         }
     }
 
@@ -116,6 +118,18 @@ impl State {
         let mut connections = self.connections.lock().unwrap();
         if connections.get(device_id).is_some_and(|current| current.same_channel(sender)) {
             connections.remove(device_id);
+        }
+    }
+
+    pub fn begin_outgoing_transfer(&self, transfer_id: String) -> oneshot::Receiver<bool> {
+        let (sender, receiver) = oneshot::channel();
+        self.outgoing_transfers.lock().unwrap().insert(transfer_id, sender);
+        receiver
+    }
+
+    pub fn resolve_outgoing_transfer(&self, transfer_id: &str, accepted: bool) {
+        if let Some(sender) = self.outgoing_transfers.lock().unwrap().remove(transfer_id) {
+            let _ = sender.send(accepted);
         }
     }
 
