@@ -56,7 +56,9 @@ fn command_args(body: &Value) -> Result<Vec<String>, String> {
             vec!["click".into(), button.to_string()]
         }
         "scroll" => {
-            let direction = body["direction"].as_str().ok_or("missing scroll direction")?;
+            let direction = body["direction"]
+                .as_str()
+                .ok_or("missing scroll direction")?;
             let button = match direction {
                 "up" => "4",
                 "down" => "5",
