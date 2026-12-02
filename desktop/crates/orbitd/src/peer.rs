@@ -151,6 +151,20 @@ where
                         }
                     }
                 }
+                "orbit.notification.post" if trusted => {
+                    let package_name = packet.body["packageName"].as_str().unwrap_or("");
+                    let title = packet.body["title"].as_str().unwrap_or("");
+                    let body = packet.body["text"].as_str().unwrap_or("");
+                    let result = crate::notification::show(package_name, title, body).await;
+                    let response = match result {
+                        Ok(()) => Packet::new("orbit.notification.result", json!({ "ok": true })),
+                        Err(error) => Packet::new(
+                            "orbit.notification.result",
+                            json!({ "ok": false, "reason": error }),
+                        ),
+                    };
+                    send(stream, &response).await?;
+                }
                 "orbit.file.offer" if trusted => {
                     let transfer_id = packet.body["transferId"].as_str().unwrap_or("");
                     let name = packet.body["name"].as_str().unwrap_or("");
