@@ -2,9 +2,9 @@ name: Desktop
 
 on:
   push:
-    paths: ["desktop/**", ".github/workflows/desktop.yml"]
+    paths: ["desktop/**", "packaging/**", "scripts/**", "branding/**", ".github/workflows/desktop.yml"]
   pull_request:
-    paths: ["desktop/**", ".github/workflows/desktop.yml"]
+    paths: ["desktop/**", "packaging/**", "scripts/**", "branding/**", ".github/workflows/desktop.yml"]
 
 jobs:
   check:
@@ -16,6 +16,10 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install Rust
         run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy
+      - name: Install GTK runtime and Debian packaging tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y dpkg-dev python3-gi gir1.2-gtk-3.0
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: desktop
@@ -23,6 +27,20 @@ jobs:
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
       - run: cargo build --release --workspace
+      - name: Check desktop UI syntax
+        run: PYTHONPYCACHEPREFIX=/tmp/orbit-pycache python3 -m py_compile ui/orbit-ui.py
+      - name: Build Debian package
+        run: ../scripts/build-deb.sh "$GITHUB_WORKSPACE/dist"
+      - name: Validate Debian package
+        run: |
+          dpkg-deb --info "$GITHUB_WORKSPACE"/dist/orbit_*.deb
+          dpkg-deb --contents "$GITHUB_WORKSPACE"/dist/orbit_*.deb
+          dpkg-deb --contents "$GITHUB_WORKSPACE"/dist/orbit_*.deb | grep -q '/usr/bin/orbit-ui'
+          dpkg-deb --contents "$GITHUB_WORKSPACE"/dist/orbit_*.deb | grep -q 'orbitd.service'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: orbit-desktop-linux-mint-deb
+          path: dist/orbit_*.deb
       - uses: actions/upload-artifact@v4
         with:
           name: orbit-desktop-linux-x86_64
