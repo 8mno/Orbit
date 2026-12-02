@@ -12,6 +12,7 @@ use tokio::sync::mpsc;
 use tokio::time::timeout;
 use tokio_rustls::TlsAcceptor;
 
+use crate::clipboard::{write_text, MAX_CLIPBOARD_BYTES};
 use crate::state::State;
 use crate::transfer::{IncomingTransfer, MAX_FILE_SIZE};
 
@@ -99,6 +100,36 @@ where
                 }
                 "orbit.ping" if trusted => {
                     send(stream, &Packet::new("orbit.ping", packet.body)).await?;
+                }
+                "orbit.clipboard.set" if trusted => {
+                    let text = packet.body["text"].as_str().unwrap_or("");
+                    let result = if text.len() <= MAX_CLIPBOARD_BYTES {
+                        write_text(text).await
+                    } else {
+                        Err("clipboard text exceeds the 128 KiB limit".to_string())
+                    };
+                    match result {
+                        Ok(()) => {
+                            send(
+                                stream,
+                                &Packet::new(
+                                    "orbit.clipboard.result",
+                                    json!({ "ok": true }),
+                                ),
+                            )
+                            .await?;
+                        }
+                        Err(error) => {
+                            send(
+                                stream,
+                                &Packet::new(
+                                    "orbit.clipboard.result",
+                                    json!({ "ok": false, "reason": error }),
+                                ),
+                            )
+                            .await?;
+                        }
+                    }
                 }
                 "orbit.file.offer" if trusted => {
                     let transfer_id = packet.body["transferId"].as_str().unwrap_or("");
