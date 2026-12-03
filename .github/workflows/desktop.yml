@@ -24,6 +24,8 @@ jobs:
         with:
           workspaces: desktop
       - run: cargo fmt --all --check
+      - name: Print resolved lockfile
+        run: cargo generate-lockfile --offline 2>/dev/null || cargo metadata --format-version 1 >/dev/null; cat Cargo.lock
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
       - run: cargo build --release --workspace

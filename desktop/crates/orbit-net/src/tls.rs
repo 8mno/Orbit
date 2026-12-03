@@ -17,6 +17,8 @@ use rustls::{
 use crate::error::Result;
 use crate::identity::{fingerprint, Identity};
 
+// Newer rustls releases deprecate this constructor; it still works and the lockfile pins the version.
+#[allow(deprecated)]
 fn provider() -> Arc<CryptoProvider> {
     Arc::new(rustls::crypto::ring::default_provider())
 }
