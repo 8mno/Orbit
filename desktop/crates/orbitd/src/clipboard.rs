@@ -3,17 +3,22 @@ use std::process::Stdio;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
 
+use crate::session;
+
 pub const MAX_CLIPBOARD_BYTES: usize = 128 * 1024;
 
 pub async fn write_text(text: &str) -> Result<(), String> {
     if text.len() > MAX_CLIPBOARD_BYTES {
         return Err("clipboard text exceeds the 128 KiB limit".into());
     }
-    let mut child = Command::new("xclip")
+    let mut command = Command::new("xclip");
+    command
         .args(["-selection", "clipboard", "-i"])
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
+        .stderr(Stdio::null());
+    session::prepare(&mut command);
+    let mut child = command
         .spawn()
         .map_err(|e| format!("cannot start xclip: {e}"))?;
     let mut stdin = child.stdin.take().ok_or("xclip stdin unavailable")?;
@@ -33,10 +38,13 @@ pub async fn write_text(text: &str) -> Result<(), String> {
 }
 
 pub async fn read_text() -> Result<String, String> {
-    let mut child = Command::new("xclip")
+    let mut command = Command::new("xclip");
+    command
         .args(["-selection", "clipboard", "-o"])
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(Stdio::null());
+    session::prepare(&mut command);
+    let mut child = command
         .spawn()
         .map_err(|e| format!("cannot read desktop clipboard: {e}"))?;
     let stdout = child.stdout.take().ok_or("xclip stdout unavailable")?;

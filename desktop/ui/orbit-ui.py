@@ -5,6 +5,7 @@ import json
 import os
 import re
 import socket
+import threading
 from pathlib import Path
 
 import gi
@@ -14,6 +15,9 @@ from gi.repository import Gdk, GLib, Gtk
 
 
 POLL_SECONDS = 3
+QUICK_TIMEOUT = 2.0
+# `send-file` answers only after the phone has accepted and verified the whole file.
+TRANSFER_TIMEOUT = 3600.0
 DEVICE_ID_RE = re.compile(r"^[0-9a-f]{32}$")
 
 CSS = b"""
@@ -41,6 +45,17 @@ headerbar {
 }
 .accent {
   color: #b794fa;
+}
+.online {
+  color: #4ade80;
+}
+button {
+  background: #181428;
+  color: #edeaf7;
+  border: 1px solid #2a2342;
+}
+button:disabled {
+  color: #6b6684;
 }
 button.suggested-action {
   background: #6d28d9;
@@ -72,13 +87,13 @@ def control_socket_path():
     return Path(".orbit") / "orbit.sock"
 
 
-def request(command):
+def request(command, timeout=QUICK_TIMEOUT):
     path = control_socket_path()
     payload = (command + "\n").encode("utf-8")
     response = bytearray()
 
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
-        connection.settimeout(2.0)
+        connection.settimeout(timeout)
         connection.connect(str(path))
         connection.sendall(payload)
 
@@ -102,12 +117,28 @@ def add_class(widget, name):
     widget.get_style_context().add_class(name)
 
 
+def describe_device_status(report):
+    """One line of real telemetry reported by the phone, or an empty string."""
+    parts = []
+    os_version = report.get("osVersion")
+    if os_version:
+        parts.append(str(os_version))
+    battery = report.get("batteryPercent")
+    if isinstance(battery, int):
+        text = "Battery {}%".format(battery)
+        if report.get("charging"):
+            text += " (charging)"
+        parts.append(text)
+    return " • ".join(parts)
+
+
 class OrbitWindow(Gtk.Window):
     def __init__(self):
         super().__init__(title="Orbit")
-        self.set_default_size(720, 560)
+        self.set_default_size(720, 600)
         self.set_border_width(18)
         self.set_position(Gtk.WindowPosition.CENTER)
+        self._rendered = None
 
         header = Gtk.HeaderBar()
         header.set_show_close_button(True)
@@ -133,6 +164,17 @@ class OrbitWindow(Gtk.Window):
         self.status_details.set_line_wrap(True)
         add_class(self.status_details, "muted")
         status_card.pack_start(self.status_details, False, False, 0)
+
+        remote_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        status_card.pack_start(remote_row, False, False, 0)
+        self.remote_label = Gtk.Label()
+        self.remote_label.set_xalign(0)
+        add_class(self.remote_label, "muted")
+        remote_row.pack_start(self.remote_label, True, True, 0)
+        self.remote_button = Gtk.Button.new_with_label("Enable remote input")
+        self.remote_button.connect("clicked", self.toggle_remote_input)
+        remote_row.pack_end(self.remote_button, False, False, 0)
+        self.remote_enabled = False
 
         self.pending_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
         self.pending_card.set_border_width(16)
@@ -175,6 +217,12 @@ class OrbitWindow(Gtk.Window):
         self.devices_list.set_selection_mode(Gtk.SelectionMode.NONE)
         devices_card.pack_start(self.devices_list, True, True, 0)
 
+        self.notice = Gtk.Label()
+        self.notice.set_xalign(0)
+        self.notice.set_line_wrap(True)
+        add_class(self.notice, "accent")
+        root.pack_start(self.notice, False, False, 0)
+
         footer = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         root.pack_start(footer, False, False, 0)
 
@@ -204,6 +252,9 @@ class OrbitWindow(Gtk.Window):
         dialog.run()
         dialog.destroy()
 
+    def set_notice(self, message):
+        self.notice.set_text(message)
+
     def run_action(self, command):
         try:
             request(command)
@@ -212,11 +263,71 @@ class OrbitWindow(Gtk.Window):
             self.show_error(str(error))
             self.refresh()
 
+    def run_in_background(self, command, working, done, timeout=QUICK_TIMEOUT):
+        """Runs a daemon command off the GTK thread and reports the outcome in the notice line."""
+        self.set_notice(working)
+
+        def worker():
+            try:
+                request(command, timeout)
+                GLib.idle_add(self.set_notice, done)
+            except (OSError, RuntimeError, ValueError) as error:
+                GLib.idle_add(self.set_notice, "Failed: {}".format(error))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def toggle_remote_input(self, _button):
+        self.run_action("remote-disable" if self.remote_enabled else "remote-enable")
+
+    def send_file(self, device_id, name):
+        dialog = Gtk.FileChooserDialog(
+            title="Send a file to {}".format(name),
+            transient_for=self,
+            action=Gtk.FileChooserAction.OPEN,
+        )
+        dialog.add_button("Cancel", Gtk.ResponseType.CANCEL)
+        dialog.add_button("Send", Gtk.ResponseType.OK)
+        response = dialog.run()
+        path = dialog.get_filename()
+        dialog.destroy()
+        if response != Gtk.ResponseType.OK or not path:
+            return
+        base = os.path.basename(path)
+        self.run_in_background(
+            "send-file {} {}".format(device_id, path),
+            "Sending {}. Accept it on the phone.".format(base),
+            "Sent {}.".format(base),
+            TRANSFER_TIMEOUT,
+        )
+
+    def send_clipboard(self, device_id):
+        self.run_in_background(
+            "send-clipboard " + device_id,
+            "Sending clipboard…",
+            "Clipboard sent.",
+        )
+
+    def confirm_unpair(self, device_id, name):
+        dialog = Gtk.MessageDialog(
+            transient_for=self,
+            flags=Gtk.DialogFlags.MODAL,
+            message_type=Gtk.MessageType.QUESTION,
+            buttons=Gtk.ButtonsType.YES_NO,
+            text="Unpair {}?".format(name),
+        )
+        dialog.format_secondary_text(
+            "It will lose access immediately and must be paired again to reconnect."
+        )
+        response = dialog.run()
+        dialog.destroy()
+        if response == Gtk.ResponseType.YES:
+            self.run_action("unpair " + device_id)
+
     def clear_devices(self):
         for child in self.devices_list.get_children():
             self.devices_list.remove(child)
 
-    def render_devices(self, devices):
+    def render_devices(self, devices, connected, reports):
         self.clear_devices()
         if not devices:
             empty = Gtk.Label(label="No paired devices yet")
@@ -227,29 +338,57 @@ class OrbitWindow(Gtk.Window):
             return
 
         for device in devices:
+            device_id = str(device.get("deviceId", ""))
+            valid_id = bool(DEVICE_ID_RE.fullmatch(device_id))
+            online = device_id in connected
+            device_name = str(device.get("name", "Unknown device"))
+
             row = Gtk.ListBoxRow()
             line = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
             line.set_border_width(7)
             row.add(line)
 
             details = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
-            name = Gtk.Label(label=str(device.get("name", "Unknown device")))
+            name = Gtk.Label(label=device_name)
             name.set_xalign(0)
             add_class(name, "title")
-            device_id = str(device.get("deviceId", ""))
-            fingerprint = str(device.get("fingerprint", ""))
-            subtitle = Gtk.Label(label=device_id)
+            details.pack_start(name, False, False, 0)
+
+            state = Gtk.Label(label="● Connected" if online else "○ Offline")
+            state.set_xalign(0)
+            add_class(state, "online" if online else "muted")
+            details.pack_start(state, False, False, 0)
+
+            summary = describe_device_status(reports.get(device_id, {}))
+            subtitle = Gtk.Label(label=summary if summary else device_id)
             subtitle.set_xalign(0)
             add_class(subtitle, "muted")
-            details.pack_start(name, False, False, 0)
             details.pack_start(subtitle, False, False, 0)
             line.pack_start(details, True, True, 0)
 
-            if DEVICE_ID_RE.fullmatch(device_id):
+            if valid_id:
                 unpair = Gtk.Button.new_with_label("Unpair")
                 add_class(unpair, "destructive-action")
-                unpair.connect("clicked", lambda _button, identity=device_id: self.run_action("unpair " + identity))
+                unpair.connect(
+                    "clicked",
+                    lambda _button, i=device_id, n=device_name: self.confirm_unpair(i, n),
+                )
                 line.pack_end(unpair, False, False, 0)
+
+                clipboard = Gtk.Button.new_with_label("Send clipboard")
+                clipboard.set_sensitive(online)
+                clipboard.connect(
+                    "clicked", lambda _button, i=device_id: self.send_clipboard(i)
+                )
+                line.pack_end(clipboard, False, False, 0)
+
+                send = Gtk.Button.new_with_label("Send file…")
+                send.set_sensitive(online)
+                send.connect(
+                    "clicked",
+                    lambda _button, i=device_id, n=device_name: self.send_file(i, n),
+                )
+                line.pack_end(send, False, False, 0)
 
             self.devices_list.add(row)
 
@@ -268,6 +407,16 @@ class OrbitWindow(Gtk.Window):
                 )
             )
 
+            self.remote_enabled = bool(status.get("remoteControlEnabled"))
+            if self.remote_enabled:
+                self.remote_label.set_text(
+                    "Remote input from your phone is ON (turns off when the service restarts)"
+                )
+                self.remote_button.set_label("Disable remote input")
+            else:
+                self.remote_label.set_text("Remote input from your phone is off")
+                self.remote_button.set_label("Enable remote input")
+
             pending = status.get("pending")
             if pending:
                 self.pending_details.set_text(
@@ -280,7 +429,16 @@ class OrbitWindow(Gtk.Window):
             else:
                 self.pending_card.hide()
 
-            self.render_devices(status.get("paired") or [])
+            paired = status.get("paired") or []
+            connected = set(status.get("connected") or [])
+            reports = {
+                str(report.get("deviceId", "")): report
+                for report in (status.get("deviceStatus") or [])
+            }
+            signature = json.dumps([paired, sorted(connected), reports], sort_keys=True)
+            if signature != self._rendered:
+                self._rendered = signature
+                self.render_devices(paired, connected, reports)
         except (OSError, RuntimeError, ValueError, json.JSONDecodeError) as error:
             self.status_title.set_text("Orbit daemon unavailable")
             self.status_details.set_text(
@@ -288,7 +446,9 @@ class OrbitWindow(Gtk.Window):
                 "when you sign in.\n" + str(error)
             )
             self.pending_card.hide()
-            self.render_devices([])
+            if self._rendered is not None:
+                self._rendered = None
+                self.render_devices([], set(), {})
 
         return True
 
@@ -303,11 +463,10 @@ def main():
     )
 
     window = OrbitWindow()
-    show_pending = window.pending_card.get_visible()
+    # show_all() would reveal the pairing card even when no request is pending.
+    pairing_pending = window.pending_card.get_visible()
     window.show_all()
-    if show_pending:
-        window.pending_card.show_all()
-    else:
+    if not pairing_pending:
         window.pending_card.hide()
     Gtk.main()
 

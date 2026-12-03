@@ -37,6 +37,7 @@ jobs:
           dpkg-deb --contents "$GITHUB_WORKSPACE"/dist/orbit_*.deb
           dpkg-deb --contents "$GITHUB_WORKSPACE"/dist/orbit_*.deb | grep -q '/usr/bin/orbit-ui'
           dpkg-deb --contents "$GITHUB_WORKSPACE"/dist/orbit_*.deb | grep -q 'orbitd.service'
+          dpkg-deb --contents "$GITHUB_WORKSPACE"/dist/orbit_*.deb | grep -q 'usr/share/applications/orbit.desktop'
       - uses: actions/upload-artifact@v4
         with:
           name: orbit-desktop-linux-mint-deb

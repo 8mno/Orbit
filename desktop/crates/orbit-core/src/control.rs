@@ -48,4 +48,7 @@ pub struct StatusReply {
     pub remote_control_enabled: bool,
     #[serde(default)]
     pub pending: Option<PendingPairing>,
+    /// Device ids of paired devices that currently have an authenticated session.
+    #[serde(default)]
+    pub connected: Vec<String>,
 }

@@ -114,6 +114,8 @@ impl State {
         if removed {
             trust.save()?;
             self.device_status.lock().unwrap().remove(device_id);
+            // Stop routing packets to the device; its session ends at the next trust check.
+            self.connections.lock().unwrap().remove(device_id);
         }
         Ok(removed)
     }
@@ -250,6 +252,7 @@ impl State {
                 .collect(),
             remote_control_enabled: self.remote_control_enabled(),
             pending: self.pending_info(),
+            connected: self.connections.lock().unwrap().keys().cloned().collect(),
         }
     }
 }

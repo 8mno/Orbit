@@ -1,5 +1,12 @@
+use std::time::Duration;
+
 use serde_json::Value;
 use tokio::process::Command;
+use tokio::time::timeout;
+
+use crate::session;
+
+const XDOTOOL_TIMEOUT: Duration = Duration::from_secs(10);
 
 const ALLOWED_KEYS: &[&str] = &[
     "Return",
@@ -20,11 +27,13 @@ const ALLOWED_KEYS: &[&str] = &[
 
 pub async fn execute(body: &Value) -> Result<(), String> {
     let args = command_args(body)?;
-    let status = Command::new("xdotool")
-        .args(args)
-        .status()
-        .await
-        .map_err(|e| format!("cannot start xdotool: {e}"))?;
+    let mut command = Command::new("xdotool");
+    command.args(args);
+    session::prepare(&mut command);
+    let status = match timeout(XDOTOOL_TIMEOUT, command.status()).await {
+        Ok(result) => result.map_err(|e| format!("cannot start xdotool: {e}"))?,
+        Err(_) => return Err("xdotool timed out".into()),
+    };
     if status.success() {
         Ok(())
     } else {

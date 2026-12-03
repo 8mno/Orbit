@@ -25,6 +25,7 @@ install -Dm755 "$ROOT/desktop/target/release/orbitctl" "$PKG_ROOT/usr/bin/orbitc
 install -Dm755 "$ROOT/desktop/ui/orbit-ui.py" "$PKG_ROOT/usr/bin/orbit-ui"
 install -Dm644 "$ROOT/packaging/orbitd.service" "$PKG_ROOT/usr/lib/systemd/user/orbitd.service"
 install -Dm644 "$ROOT/packaging/orbit.desktop" "$PKG_ROOT/etc/xdg/autostart/orbit.desktop"
+install -Dm644 "$ROOT/packaging/orbit.desktop" "$PKG_ROOT/usr/share/applications/orbit.desktop"
 install -Dm644 "$ROOT/branding/orbit-mark.svg" "$PKG_ROOT/usr/share/icons/hicolor/scalable/apps/orbit.svg"
 install -Dm644 "$ROOT/packaging/control" "$PKG_ROOT/DEBIAN/control"
 

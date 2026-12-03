@@ -7,12 +7,17 @@ use orbit_core::Packet;
 use sha2::{Digest, Sha256};
 use tokio::fs::{self, File, OpenOptions};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::sync::oneshot::error::TryRecvError;
 use tokio::time::timeout;
 
 use crate::state::State;
 
 pub const CHUNK_SIZE: usize = 128 * 1024;
 pub const MAX_FILE_SIZE: u64 = 2 * 1024 * 1024 * 1024;
+/// Linux allows 255 bytes per file name; leave room for a ` (n)` collision suffix.
+const MAX_NAME_BYTES: usize = 200;
+/// The Android side rejects offers whose name is longer than this many characters.
+const MAX_NAME_CHARS: usize = 128;
 
 pub struct IncomingTransfer {
     file: File,
@@ -228,11 +233,16 @@ pub async fn send_file(state: &State, device_id: &str, source: &Path) -> Result<
         return Err("file transfer was rejected on the phone".into());
     }
 
-    let result = state.begin_outgoing_result(device_id.to_string(), transfer_id.clone());
+    let mut result = state.begin_outgoing_result(device_id.to_string(), transfer_id.clone());
     let transfer_result = async {
         let mut file = File::open(source).await.map_err(|e| e.to_string())?;
         let mut offset = 0u64;
         loop {
+            // The phone answers `reject`/`cancel` by resolving the result channel; stop sending
+            // the rest of a large file to a phone that has already given up.
+            if !matches!(result.try_recv(), Err(TryRecvError::Empty)) {
+                return Err("the phone cancelled the file transfer".to_string());
+            }
             let count = file.read(&mut buffer).await.map_err(|e| e.to_string())?;
             if count == 0 {
                 break;
@@ -282,7 +292,7 @@ pub async fn send_file(state: &State, device_id: &str, source: &Path) -> Result<
             .await;
         return Err(error);
     }
-    let completed = match timeout(Duration::from_secs(30 * 60), result).await {
+    let completed = match timeout(Duration::from_secs(30 * 60), &mut result).await {
         Ok(Ok(completed)) => completed,
         Ok(Err(_)) => {
             state.resolve_outgoing_result(&transfer_id, false);
@@ -329,13 +339,39 @@ fn sanitize_file_name(value: &str) -> Result<String, String> {
     let cleaned: String = leaf
         .chars()
         .filter(|c| !c.is_control() && *c != '/' && *c != '\\' && *c != ':')
-        .take(128)
         .collect();
     let cleaned = cleaned.trim().trim_matches('.');
     if cleaned.is_empty() || cleaned == "." || cleaned == ".." {
         return Err("invalid filename".into());
     }
-    Ok(cleaned.to_string())
+    Ok(limit_name(cleaned))
+}
+
+/// Shortens a file name to the filesystem's byte limit (non-ASCII names take several bytes per
+/// character) and to the character limit the phone accepts, keeping a short extension.
+fn limit_name(name: &str) -> String {
+    if name.len() <= MAX_NAME_BYTES && name.chars().count() <= MAX_NAME_CHARS {
+        return name.to_string();
+    }
+    let path = Path::new(name);
+    let extension = path
+        .extension()
+        .and_then(|v| v.to_str())
+        .filter(|extension| extension.len() <= 16);
+    let stem = path.file_stem().and_then(|v| v.to_str()).unwrap_or(name);
+    let suffix = extension.map(|e| format!(".{e}")).unwrap_or_default();
+    let byte_budget = MAX_NAME_BYTES.saturating_sub(suffix.len());
+    let char_budget = MAX_NAME_CHARS.saturating_sub(suffix.chars().count());
+    let mut shortened = String::new();
+    let mut chars = 0;
+    for c in stem.chars() {
+        if chars >= char_budget || shortened.len() + c.len_utf8() > byte_budget {
+            break;
+        }
+        shortened.push(c);
+        chars += 1;
+    }
+    format!("{shortened}{suffix}")
 }
 
 fn unique_destination(directory: &Path, name: &str) -> PathBuf {
@@ -362,7 +398,7 @@ fn unique_destination(directory: &Path, name: &str) -> PathBuf {
 
 #[cfg(test)]
 mod tests {
-    use super::{sanitize_file_name, validate_transfer_id, IncomingTransfer};
+    use super::{sanitize_file_name, unique_destination, validate_transfer_id, IncomingTransfer};
     use base64::engine::general_purpose::STANDARD;
     use base64::Engine;
     use sha2::{Digest, Sha256};
@@ -373,6 +409,32 @@ mod tests {
         assert_eq!(sanitize_file_name("a\\\\b.txt").unwrap(), "ab.txt");
         assert!(sanitize_file_name("...").is_err());
         assert!(sanitize_file_name("").is_err());
+    }
+
+    #[test]
+    fn long_non_ascii_names_fit_the_filesystem_limit() {
+        let name = format!("{}.pdf", "\u{645}\u{644}\u{641}".repeat(100));
+        let cleaned = sanitize_file_name(&name).unwrap();
+        assert!(cleaned.len() <= 200);
+        assert!(cleaned.chars().count() <= 128);
+        assert!(cleaned.ends_with(".pdf"));
+        let ascii = format!("{}.tar.gz", "a".repeat(400));
+        let cleaned = sanitize_file_name(&ascii).unwrap();
+        assert!(cleaned.len() <= 200);
+        assert!(cleaned.ends_with(".gz"));
+    }
+
+    #[test]
+    fn collision_suffix_stays_within_the_name_limit() {
+        let directory =
+            std::env::temp_dir().join(format!("orbit-name-test-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let name = sanitize_file_name(&format!("{}.txt", "b".repeat(300))).unwrap();
+        std::fs::write(directory.join(&name), b"x").unwrap();
+        let second = unique_destination(&directory, &name);
+        assert!(second.file_name().unwrap().len() <= 255);
+        assert_ne!(second, directory.join(&name));
+        std::fs::remove_dir_all(&directory).unwrap();
     }
 
     #[test]

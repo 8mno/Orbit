@@ -110,7 +110,8 @@ pub async fn handle_control(state: Arc<State>, mut stream: UnixStream) -> Result
             error("invalid remote command")
         }
     } else if let Some(arguments) = command.strip_prefix("notify ") {
-        let mut parts = arguments.splitn(3, ' ');
+        // Tab-separated so that the title may contain spaces.
+        let mut parts = arguments.splitn(3, '\t');
         let device_id = parts.next().unwrap_or("");
         let title = parts.next().unwrap_or("");
         let text = parts.next().unwrap_or("");

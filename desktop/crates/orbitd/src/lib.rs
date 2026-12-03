@@ -6,6 +6,7 @@ pub mod device_info;
 pub mod notification;
 pub mod peer;
 pub mod remote_input;
+pub mod session;
 pub mod state;
 pub mod transfer;
 

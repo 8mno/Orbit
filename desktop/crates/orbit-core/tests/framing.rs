@@ -79,3 +79,37 @@ fn missing_body_defaults_to_null() {
     let p = r.next_packet().unwrap().unwrap();
     assert!(p.body.is_null());
 }
+
+#[test]
+fn large_packet_arriving_in_small_reads_is_parsed_once_complete() {
+    let packet = Packet::new("orbit.file.chunk", json!({ "data": "x".repeat(200_000) }));
+    let bytes = packet.encode().unwrap();
+    let mut r = PacketReader::new();
+    let mut parsed = None;
+    for piece in bytes.chunks(97) {
+        r.push(piece);
+        if let Some(found) = r.next_packet().unwrap() {
+            parsed = Some(found);
+        }
+    }
+    assert_eq!(parsed, Some(packet));
+    assert_eq!(r.next_packet().unwrap(), None);
+}
+
+#[test]
+fn reader_keeps_scanning_correctly_after_a_partial_line() {
+    let first = Packet::new("orbit.ping", json!({ "n": 1 }))
+        .encode()
+        .unwrap();
+    let second = Packet::new("orbit.ping", json!({ "n": 2 }))
+        .encode()
+        .unwrap();
+    let mut r = PacketReader::new();
+    r.push(&first[..first.len() - 1]);
+    assert_eq!(r.next_packet().unwrap(), None);
+    r.push(&first[first.len() - 1..]);
+    r.push(&second);
+    assert_eq!(r.next_packet().unwrap().unwrap().body["n"], 1);
+    assert_eq!(r.next_packet().unwrap().unwrap().body["n"], 2);
+    assert_eq!(r.next_packet().unwrap(), None);
+}

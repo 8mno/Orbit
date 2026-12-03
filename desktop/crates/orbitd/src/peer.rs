@@ -9,7 +9,7 @@ use serde_json::json;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::sync::mpsc;
-use tokio::time::timeout;
+use tokio::time::{interval, timeout, MissedTickBehavior};
 use tokio_rustls::TlsAcceptor;
 
 use crate::clipboard::{write_text, MAX_CLIPBOARD_BYTES};
@@ -21,6 +21,11 @@ pub type BoxError = Box<dyn Error + Send + Sync>;
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 const UNPAIRED_IDLE_TIMEOUT: Duration = Duration::from_secs(30);
 const PAIRING_TIMEOUT: Duration = Duration::from_secs(60);
+/// A paired phone sends a heartbeat every 20 seconds and a status report every minute; a longer
+/// silence means the connection is half-open (for example the phone left the Wi-Fi network).
+const TRUSTED_IDLE_TIMEOUT: Duration = Duration::from_secs(90);
+const HOUSEKEEPING_INTERVAL: Duration = Duration::from_secs(5);
+const READ_BUFFER_SIZE: usize = 32 * 1024;
 
 /// Serves one incoming connection: TLS handshake, identity exchange, pairing, then paired traffic.
 pub async fn handle_peer(
@@ -69,7 +74,10 @@ where
     let mut reader = PacketReader::new();
     let mut transfers: HashMap<String, IncomingTransfer> = HashMap::new();
     let mut remote_event_times: VecDeque<Instant> = VecDeque::new();
-    let mut buf = [0u8; 4096];
+    let mut buf = vec![0u8; READ_BUFFER_SIZE];
+    let mut last_activity = Instant::now();
+    let mut housekeeping = interval(HOUSEKEEPING_INTERVAL);
+    housekeeping.set_missed_tick_behavior(MissedTickBehavior::Delay);
     loop {
         let n = if trusted {
             tokio::select! {
@@ -77,6 +85,16 @@ where
                 outbound = outbound_rx.recv() => {
                     if let Some(packet) = outbound {
                         send(stream, &packet).await?;
+                    }
+                    continue;
+                }
+                _ = housekeeping.tick() => {
+                    // `orbitctl unpair` removes the device from the trust store; end its session.
+                    if !state.is_trusted(fingerprint) {
+                        return Ok(());
+                    }
+                    if last_activity.elapsed() > TRUSTED_IDLE_TIMEOUT {
+                        return Err("the device stopped responding".into());
                     }
                     continue;
                 }
@@ -90,6 +108,7 @@ where
             }
             return Ok(());
         }
+        last_activity = Instant::now();
         reader.push(&buf[..n]);
         while let Some(packet) = reader.next_packet()? {
             match packet.kind.as_str() {
@@ -374,12 +393,16 @@ where
     };
     let _guard = PendingGuard(state.clone());
     eprintln!("orbitd: pairing requested by {name}, code {code}; run `orbitctl accept` or `orbitctl reject`");
+    tokio::spawn(crate::notification::notify_local(
+        "Orbit pairing request".to_string(),
+        format!("{name} wants to pair. Code {code}. Open Orbit to accept or reject."),
+    ));
 
     let deadline = tokio::time::sleep(PAIRING_TIMEOUT);
     tokio::pin!(deadline);
     let mut desktop: Option<bool> = None;
     let mut phone: Option<bool> = None;
-    let mut buf = [0u8; 4096];
+    let mut buf = vec![0u8; READ_BUFFER_SIZE];
 
     loop {
         match (desktop, phone) {

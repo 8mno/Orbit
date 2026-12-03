@@ -22,18 +22,23 @@ fn main() -> ExitCode {
         ),
         ["reject"] => command("reject", "Pairing rejected."),
         ["unpair", id] => command(&format!("unpair {id}"), "Device unpaired."),
-        ["send-file", id, path] => command(
-            &format!("send-file {id} {path}"),
-            "File transfer completed.",
-        ),
+        // The daemon has its own working directory, so it needs an absolute path.
+        ["send-file", id, path] => match std::fs::canonicalize(path) {
+            Ok(full) => command(
+                &format!("send-file {id} {}", full.display()),
+                "File transfer completed.",
+            ),
+            Err(error) => Err(format!("cannot read {path}: {error}")),
+        },
         ["send-clipboard", id] => command(
             &format!("send-clipboard {id}"),
             "Clipboard queued for the paired device.",
         ),
         ["notify", id, title, text @ ..] => {
-            let message = text.join(" ").replace(['\n', '\r'], " ");
+            let title = title.replace(['\n', '\r', '\t'], " ");
+            let message = text.join(" ").replace(['\n', '\r', '\t'], " ");
             command(
-                &format!("notify {id} {title} {message}"),
+                &format!("notify {id}\t{title}\t{message}"),
                 "Notification queued for the paired device.",
             )
         }
@@ -143,7 +148,12 @@ fn status() -> Result<(), String> {
     } else {
         println!("Paired:");
         for device in &status.paired {
-            println!("  {} ({})", device.name, device.device_id);
+            let state = if status.connected.contains(&device.device_id) {
+                "connected"
+            } else {
+                "offline"
+            };
+            println!("  {} ({}) - {state}", device.name, device.device_id);
         }
     }
     if let Some(pending) = &status.pending {
