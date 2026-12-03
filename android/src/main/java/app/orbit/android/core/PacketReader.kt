@@ -5,6 +5,9 @@ class PacketReader {
     private var buffer = ByteArray(1024)
     private var size = 0
 
+    /** Bytes at the start of [buffer] already known to contain no newline. */
+    private var scanned = 0
+
     fun push(data: ByteArray, length: Int = data.size) {
         if (size + length > buffer.size) {
             buffer = buffer.copyOf(maxOf(buffer.size * 2, size + length))
@@ -22,6 +25,7 @@ class PacketReader {
         while (true) {
             val newline = indexOfNewline()
             if (newline < 0) {
+                scanned = size
                 if (size > MAX_PACKET_SIZE) throw PacketException("packet exceeds maximum size")
                 return null
             }
@@ -30,13 +34,14 @@ class PacketReader {
             val consumed = newline + 1
             System.arraycopy(buffer, consumed, buffer, 0, size - consumed)
             size -= consumed
+            scanned = 0
             if (line.isBlank()) continue
             return Packet.parse(line)
         }
     }
 
     private fun indexOfNewline(): Int {
-        for (i in 0 until size) {
+        for (i in scanned until size) {
             if (buffer[i] == '\n'.code.toByte()) return i
         }
         return -1

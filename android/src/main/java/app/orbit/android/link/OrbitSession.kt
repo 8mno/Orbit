@@ -12,6 +12,8 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.launch
 
+private const val READ_BUFFER_SIZE = 32 * 1024
+
 /** An established TLS connection to the desktop, after its identity packet has been read. */
 class OrbitSession(
     private val socket: SSLSocket,
@@ -41,7 +43,7 @@ class OrbitSession(
                     channel.trySend(packet)
                 }
                 val input = socket.getInputStream()
-                val buffer = ByteArray(4096)
+                val buffer = ByteArray(READ_BUFFER_SIZE)
                 while (true) {
                     val n = input.read(buffer)
                     if (n < 0) break

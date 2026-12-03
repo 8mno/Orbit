@@ -363,13 +363,11 @@ fn limit_name(name: &str) -> String {
     let byte_budget = MAX_NAME_BYTES.saturating_sub(suffix.len());
     let char_budget = MAX_NAME_CHARS.saturating_sub(suffix.chars().count());
     let mut shortened = String::new();
-    let mut chars = 0;
-    for c in stem.chars() {
+    for (chars, c) in stem.chars().enumerate() {
         if chars >= char_budget || shortened.len() + c.len_utf8() > byte_budget {
             break;
         }
         shortened.push(c);
-        chars += 1;
     }
     format!("{shortened}{suffix}")
 }

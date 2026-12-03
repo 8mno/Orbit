@@ -2,6 +2,9 @@ package app.orbit.android.ui
 
 import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.SystemClock
 import android.provider.Settings
 import kotlin.math.roundToInt
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -59,6 +62,7 @@ fun ConnectScreen(controller: LinkController) {
     val state by controller.state.collectAsState()
     val incomingOffer by controller.incomingFileOffer.collectAsState()
     val clipboardStatus by controller.clipboardStatus.collectAsState()
+    val transferStatus by controller.transferStatus.collectAsState()
     val remoteDeviceStatus by controller.remoteDeviceStatus.collectAsState()
     val remoteControlStatus by controller.remoteControlStatus.collectAsState()
     val sendFileLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
@@ -155,7 +159,15 @@ fun ConnectScreen(controller: LinkController) {
             if (idle) {
                 Button(
                     enabled = identity?.isSuccess == true && host.isNotEmpty() && portNumber != null,
-                    onClick = { controller.connect(host, portNumber!!) },
+                    onClick = {
+                        if (Build.VERSION.SDK_INT >= 33 &&
+                            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
+                            PackageManager.PERMISSION_GRANTED
+                        ) {
+                            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        }
+                        controller.connect(host, portNumber!!)
+                    },
                 ) {
                     Text("Connect")
                 }
@@ -210,6 +222,7 @@ fun ConnectScreen(controller: LinkController) {
                 PeerFields(current.peer)
                 current.lastPingMs?.let { Muted("Ping reply in $it ms") }
                 clipboardStatus?.let { Muted(it) }
+                transferStatus?.let { Muted(it) }
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Button(onClick = { controller.ping() }) { Text("Ping") }
                     OutlinedButton(onClick = { sendFileLauncher.launch("*/*") }) { Text("Send file") }
@@ -217,6 +230,13 @@ fun ConnectScreen(controller: LinkController) {
                     OutlinedButton(onClick = { controller.forget(current.peer.deviceId) }) { Text("Forget") }
                 }
             }
+        }
+
+        Panel("Background activity") {
+            Muted("Some phones, including Tecno HiOS, stop background apps. Set Orbit to unrestricted battery use so the desktop connection survives with the screen off.")
+            OutlinedButton(onClick = {
+                context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+            }) { Text("Open battery optimization settings") }
         }
 
         Panel("Notification sync") {
@@ -243,13 +263,30 @@ fun ConnectScreen(controller: LinkController) {
                         detectTapGestures { controller.sendRemoteInput("click", button = 1) }
                     }
                     .pointerInput(controller) {
-                        detectDragGestures { change, dragAmount ->
+                        // The desktop accepts at most 30 input events per second, but touch
+                        // events arrive faster. Sum the movement and send it every 40 ms
+                        // instead of dropping the excess.
+                        var pendingX = 0f
+                        var pendingY = 0f
+                        var lastSent = 0L
+                        fun flush() {
+                            val dx = pendingX.roundToInt()
+                            val dy = pendingY.roundToInt()
+                            if (dx != 0 || dy != 0) {
+                                controller.sendRemoteInput("move", dx, dy)
+                                pendingX -= dx
+                                pendingY -= dy
+                            }
+                            lastSent = SystemClock.uptimeMillis()
+                        }
+                        detectDragGestures(
+                            onDragEnd = { flush() },
+                            onDragCancel = { flush() },
+                        ) { change, dragAmount ->
                             change.consume()
-                            controller.sendRemoteInput(
-                                "move",
-                                dragAmount.x.roundToInt(),
-                                dragAmount.y.roundToInt(),
-                            )
+                            pendingX += dragAmount.x
+                            pendingY += dragAmount.y
+                            if (SystemClock.uptimeMillis() - lastSent >= 40L) flush()
                         }
                     },
                 contentAlignment = Alignment.Center,

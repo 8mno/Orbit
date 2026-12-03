@@ -81,4 +81,35 @@ class PacketTest {
         assertNotNull(packet)
         assertTrue(packet!!.body.length() == 0)
     }
+
+    @Test
+    fun largePacketArrivingInSmallReadsIsParsedOnceComplete() {
+        val packet = Packet.create("orbit.file.chunk", JSONObject().put("data", "x".repeat(200_000)))
+        val encoded = packet.encode()
+        val reader = PacketReader()
+        var parsed: Packet? = null
+        var offset = 0
+        while (offset < encoded.size) {
+            val end = minOf(offset + 97, encoded.size)
+            reader.push(encoded.copyOfRange(offset, end))
+            reader.next()?.let { parsed = it }
+            offset = end
+        }
+        assertNotNull(parsed)
+        assertEquals(200_000, parsed!!.body.getString("data").length)
+        assertNull(reader.next())
+    }
+
+    @Test
+    fun readerKeepsScanningCorrectlyAfterAPartialLine() {
+        val first = ping(1).encode()
+        val second = ping(2).encode()
+        val reader = PacketReader()
+        reader.push(first.copyOfRange(0, first.size - 1))
+        assertNull(reader.next())
+        reader.push(first.copyOfRange(first.size - 1, first.size) + second)
+        assertEquals(1, reader.next()!!.body.getInt("n"))
+        assertEquals(2, reader.next()!!.body.getInt("n"))
+        assertNull(reader.next())
+    }
 }
