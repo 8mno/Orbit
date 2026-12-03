@@ -111,6 +111,9 @@ private sealed interface Event {
 }
 
 private const val PAIRING_TIMEOUT_MS = 60_000L
+private const val DEFAULT_PORT = 17160
+private const val FIRST_LOOKUP_MS = 3_000L
+private const val RETRY_LOOKUP_MS = 5_000L
 
 /** Owns the connection to the desktop and drives it through connect, pair and ping. */
 class LinkController(context: Context, private val scope: CoroutineScope) {
@@ -136,6 +139,22 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
 
     val lastHost: String get() = prefs.getString("host", "") ?: ""
     val lastPort: String get() = prefs.getString("port", "17160") ?: "17160"
+
+    /** The name this phone shows on the desktop; defaults to the manufacturer and model. */
+    val deviceName: String
+        get() = prefs.getString("deviceName", null)?.trim()?.takeIf { it.isNotEmpty() }
+            ?: (Build.MANUFACTURER + " " + Build.MODEL).trim()
+
+    /** Returns false if [name] is empty, too long or contains control characters. */
+    fun setDeviceName(name: String): Boolean {
+        val clean = name.trim()
+        if (clean.isEmpty() || clean.length > 64 || clean.any { it.isISOControl() }) return false
+        prefs.edit().putString("deviceName", clean).apply()
+        return true
+    }
+
+    /** Separate from the UI's list of nearby desktops, which runs while the screen is open. */
+    private val finder = DesktopDiscovery(appContext)
 
     private var job: Job? = null
     private var commands: Channel<Command>? = null
@@ -163,9 +182,20 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
     fun resumeAutoReconnect() {
         reconnectRequested = true
         if (job?.isActive == true) return
-        val host = lastHost
-        val port = lastPort.toIntOrNull() ?: return
-        if (host.isNotBlank() && port in 1..65535) startConnection(host, port)
+        val port = lastPort.toIntOrNull()?.takeIf { it in 1..65535 } ?: DEFAULT_PORT
+        // With a paired desktop but no usable address, run() finds it by its device id.
+        if (lastHost.isNotBlank() || trust.all().isNotEmpty()) startConnection(lastHost, port)
+    }
+
+    /** Connects to the paired desktop without the user typing anything. */
+    fun autoConnect() {
+        val current = mutableState.value
+        if (current !is LinkState.Idle && current !is LinkState.Failed) return
+        if (trust.all().isEmpty()) return
+        reconnectRequested = true
+        resumeAutoReconnect()
+        val service = Intent(appContext, app.orbit.android.OrbitConnectionService::class.java)
+        if (Build.VERSION.SDK_INT >= 26) appContext.startForegroundService(service) else appContext.startService(service)
     }
 
     fun stopAutoReconnect() {
@@ -225,11 +255,27 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
             fail("Identity error: ${it.message}")
             return
         }
+        var currentHost = host
+        var currentPort = port
+
+        /** Asks the network where the paired desktop is now; its IP address can change. */
+        suspend fun locate(timeoutMs: Long): Boolean {
+            val target = trust.all().firstOrNull() ?: return false
+            val found = finder.find(target.deviceId, timeoutMs) ?: return false
+            currentHost = found.host
+            currentPort = found.port
+            prefs.edit().putString("host", found.host).putString("port", found.port.toString()).apply()
+            return true
+        }
+
+        if (currentHost.isBlank()) locate(FIRST_LOOKUP_MS)
         var attempt = 0
         while (reconnectRequested) {
             mutableState.value = if (attempt == 0) LinkState.Connecting else LinkState.Reconnecting(attempt)
             try {
-                val session = withContext(Dispatchers.IO) { OrbitLink.connect(identity, host, port) }
+                if (currentHost.isBlank()) throw IOException("Looking for your desktop on this network")
+                val session = withContext(Dispatchers.IO) { OrbitLink.connect(identity, currentHost, currentPort) }
+                attempt = 0
                 session.use { handle(identity, it, queue) }
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
@@ -238,7 +284,12 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
             if (!reconnectRequested) break
             attempt += 1
             mutableState.value = LinkState.Reconnecting(attempt)
-            delay((1_000L shl (attempt - 1).coerceAtMost(5)).coerceAtMost(30_000L))
+            // Looking for the desktop doubles as the pause before the next attempt.
+            val started = System.currentTimeMillis()
+            if (!locate(RETRY_LOOKUP_MS)) {
+                val backoff = (1_000L shl (attempt - 1).coerceAtMost(5)).coerceAtMost(30_000L)
+                delay((backoff - (System.currentTimeMillis() - started)).coerceAtLeast(0L))
+            }
         }
         if (!reconnectRequested) mutableState.value = LinkState.Idle
     }
@@ -610,7 +661,7 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
 
                     is Event.Cmd -> when (event.command) {
                         Command.RequestPairing -> if (mutableState.value is LinkState.NeedsPairing) {
-                            val body = JSONObject().put("action", "request").put("deviceName", Build.MODEL)
+                            val body = JSONObject().put("action", "request").put("deviceName", deviceName)
                             send(Packet.create("orbit.pair", body))
                             code = Pairing.verificationCode(identity.fingerprint, peer.fingerprint)
                             mutableState.value = LinkState.Pairing(peer, code, youAccepted = false, peerAccepted = false)
@@ -807,7 +858,7 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
         val chargingValue: Any = charging ?: JSONObject.NULL
         return JSONObject()
             .put("deviceId", identity.deviceId)
-            .put("deviceName", (Build.MANUFACTURER + " " + Build.MODEL).trim())
+            .put("deviceName", deviceName)
             .put("platform", "Android")
             .put("osVersion", "Android " + Build.VERSION.RELEASE)
             .put("batteryPercent", batteryValue)

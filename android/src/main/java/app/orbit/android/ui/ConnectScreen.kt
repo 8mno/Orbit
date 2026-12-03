@@ -5,6 +5,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.SystemClock
+import kotlinx.coroutines.delay
 import android.provider.Settings
 import kotlin.math.roundToInt
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -87,6 +88,18 @@ fun ConnectScreen(controller: LinkController) {
     LaunchedEffect(Unit) {
         identity = controller.identity()
     }
+    // Reconnect to the paired desktop without the user typing an address.
+    LaunchedEffect(Unit) { controller.autoConnect() }
+    var setup by remember { mutableStateOf(readSetupStatus(context, controller.trust.all().isNotEmpty())) }
+    LaunchedEffect(Unit) {
+        // Permissions are granted on other screens, so check again while this one is open.
+        while (true) {
+            setup = readSetupStatus(context, controller.trust.all().isNotEmpty())
+            delay(2_000L)
+        }
+    }
+    var phoneName by rememberSaveable { mutableStateOf(controller.deviceName) }
+    var savedName by rememberSaveable { mutableStateOf(controller.deviceName) }
 
     Column(
         modifier = Modifier
@@ -98,6 +111,26 @@ fun ConnectScreen(controller: LinkController) {
     ) {
         Text("Orbit", style = MaterialTheme.typography.headlineLarge, color = MaterialTheme.colorScheme.onBackground)
 
+        Panel("Setup") {
+            SetupRow(setup.paired, "Pair with your desktop")
+            SetupRow(setup.notificationsAllowed, "Allow Orbit notifications", "Allow") {
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+            SetupRow(setup.batteryUnrestricted, "Unrestricted battery use", "Open") {
+                context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+            }
+            SetupRow(setup.notificationAccess, "Notification sync (optional)", "Open") {
+                context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+            }
+            SetupRow(setup.remoteControlEnabled, "Let the desktop control this phone (optional)", "Open") {
+                context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            }
+            Muted(
+                if (setup.ready) "Ready. Orbit reconnects to your desktop automatically."
+                else "Finish the unchecked items so the connection survives with the screen off.",
+            )
+        }
+
         Panel("This phone") {
             val result = identity
             when {
@@ -105,6 +138,19 @@ fun ConnectScreen(controller: LinkController) {
                 result.isFailure -> Muted("Identity error: ${result.exceptionOrNull()?.message}")
                 else -> {
                     val own = result.getOrThrow()
+                    OutlinedTextField(
+                        value = phoneName,
+                        onValueChange = { phoneName = it.take(64) },
+                        label = { Text("Name shown on your desktop") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    if (phoneName.trim() != savedName) {
+                        Button(
+                            enabled = phoneName.isNotBlank(),
+                            onClick = { if (controller.setDeviceName(phoneName)) savedName = phoneName.trim() },
+                        ) { Text("Save name") }
+                    }
                     Field("Model", android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL)
                     Field("OS", "Android " + android.os.Build.VERSION.RELEASE)
                     Field("Device ID", own.deviceId)
@@ -193,7 +239,7 @@ fun ConnectScreen(controller: LinkController) {
             }
 
             is LinkState.Pairing -> Panel("Pair with ${current.peer.deviceName}") {
-                Muted("Check that this code matches the one on the desktop. Run `orbitctl status` there to see it.")
+                Muted("Check that this code matches the one on your desktop. Orbit shows a notification there; open the Orbit window to accept.")
                 Text(
                     current.code,
                     style = MaterialTheme.typography.displaySmall.copy(
@@ -230,13 +276,6 @@ fun ConnectScreen(controller: LinkController) {
                     OutlinedButton(onClick = { controller.forget(current.peer.deviceId) }) { Text("Forget") }
                 }
             }
-        }
-
-        Panel("Background activity") {
-            Muted("Some phones, including Tecno HiOS, stop background apps. Set Orbit to unrestricted battery use so the desktop connection survives with the screen off.")
-            OutlinedButton(onClick = {
-                context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
-            }) { Text("Open battery optimization settings") }
         }
 
         Panel("Notification sync") {
@@ -385,4 +424,20 @@ private fun Field(label: String, value: String) {
 @Composable
 private fun Muted(text: String) {
     Text(text, style = MaterialTheme.typography.bodyMedium, color = OrbitColors.TextMuted)
+}
+
+@Composable
+private fun SetupRow(done: Boolean, title: String, actionLabel: String? = null, onAction: () -> Unit = {}) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            (if (done) "\u2713 " else "\u25CB ") + title,
+            color = if (done) OrbitColors.AccentLight else OrbitColors.Text,
+            modifier = Modifier.weight(1f),
+        )
+        if (!done && actionLabel != null) OutlinedButton(onClick = onAction) { Text(actionLabel) }
+    }
 }

@@ -153,14 +153,16 @@ impl Mdns {
 
 fn register_service(state: &State, address: IpAddr) -> Result<ServiceDaemon, String> {
     let daemon = ServiceDaemon::new().map_err(|e| e.to_string())?;
-    let host = format!("orbit-{}.local.", &state.identity.device_id()[..8]);
+    let device_id = state.identity.device_id();
+    let host = format!("orbit-{}.local.", &device_id[..8]);
+    // The id lets a paired phone find this desktop again after its IP address changes.
     let service = ServiceInfo::new(
         "_orbit._tcp.local.",
         &state.device_name,
         &host,
         address,
         state.port,
-        &[("protocol", "1")][..],
+        &[("protocol", "1"), ("id", device_id.as_str())][..],
     )
     .map_err(|e| e.to_string());
     let result = service.and_then(|service| daemon.register(service).map_err(|e| e.to_string()));

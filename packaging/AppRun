@@ -1,0 +1,77 @@
+#!/usr/bin/env bash
+# Entry point of the Orbit AppImage.
+#
+#   Orbit.AppImage                     check requirements, start the background service, open the window
+#   Orbit.AppImage doctor              only check requirements
+#   Orbit.AppImage ctl <command...>    run orbitctl (for example: ctl status)
+#   Orbit.AppImage daemon              run the background service in the foreground
+#   Orbit.AppImage --install-autostart start the background service at login
+#   Orbit.AppImage --remove-autostart  undo that
+set -u
+
+HERE="$(dirname "$(readlink -f "$0")")"
+export PATH="$HERE/usr/bin:$PATH"
+
+STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/orbit"
+AUTOSTART_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/autostart/orbitd-appimage.desktop"
+
+tell_user() { # title, message
+  if [[ -t 2 ]]; then
+    printf '%s\n\n%s\n' "$1" "$2" >&2
+  elif command -v zenity >/dev/null 2>&1; then
+    zenity --error --no-markup --title="$1" --text="$2" --width=480 2>/dev/null
+  elif command -v kdialog >/dev/null 2>&1; then
+    kdialog --title "$1" --error "$2"
+  elif command -v xmessage >/dev/null 2>&1; then
+    xmessage -center "$1: $2"
+  elif command -v notify-send >/dev/null 2>&1; then
+    notify-send "$1" "$2"
+  else
+    printf '%s\n\n%s\n' "$1" "$2" >&2
+  fi
+}
+
+daemon_running() { orbitctl status >/dev/null 2>&1; }
+
+case "${1:-}" in
+  doctor) exec orbit-doctor ;;
+  ctl) shift; exec orbitctl "$@" ;;
+  daemon) exec orbitd ;;
+  --install-autostart)
+    if [[ -z ${APPIMAGE:-} ]]; then echo "Run this from the .AppImage file itself." >&2; exit 1; fi
+    mkdir -p "$(dirname "$AUTOSTART_FILE")"
+    printf '[Desktop Entry]\nType=Application\nName=Orbit background service\nExec="%s" daemon\nTerminal=false\nX-GNOME-Autostart-enabled=true\n' "$APPIMAGE" > "$AUTOSTART_FILE"
+    echo "Orbit will start in the background when you log in. If you move the AppImage, run this again."
+    exit 0 ;;
+  --remove-autostart) rm -f "$AUTOSTART_FILE"; echo "Autostart removed."; exit 0 ;;
+  -h|--help) sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+  "") ;;
+  *) echo "Unknown option: $1 (try --help)" >&2; exit 64 ;;
+esac
+
+required="$(orbit-doctor --required)"
+if [[ -n $required ]]; then
+  tell_user "Orbit cannot open yet" "Orbit is missing something it needs to show its window.
+
+Install it with:
+  sudo apt install $required
+
+Then open Orbit again."
+  exit 1
+fi
+
+if ! daemon_running; then
+  mkdir -p "$STATE_DIR"
+  setsid orbitd >>"$STATE_DIR/orbitd.log" 2>&1 < /dev/null &
+  for _ in 1 2 3 4 5 6 7 8 9 10; do
+    sleep 0.5
+    daemon_running && break
+  done
+  if ! daemon_running; then
+    tell_user "Orbit service did not start" "The background service could not start. Details are in:
+$STATE_DIR/orbitd.log"
+    exit 1
+  fi
+fi
+
+exec orbit-ui

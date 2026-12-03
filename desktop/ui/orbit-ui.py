@@ -4,7 +4,9 @@
 import json
 import os
 import re
+import shutil
 import socket
+import subprocess
 import threading
 from pathlib import Path
 
@@ -203,6 +205,29 @@ class OrbitWindow(Gtk.Window):
         reject.connect("clicked", lambda _button: self.run_action("reject"))
         pending_actions.pack_start(reject, False, False, 0)
 
+        self.missing_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        self.missing_card.set_border_width(16)
+        add_class(self.missing_card, "card")
+        root.pack_start(self.missing_card, False, False, 0)
+
+        missing_heading = Gtk.Label(label="Missing on this computer")
+        missing_heading.set_xalign(0)
+        add_class(missing_heading, "title")
+        self.missing_card.pack_start(missing_heading, False, False, 0)
+
+        self.missing_details = Gtk.Label()
+        self.missing_details.set_xalign(0)
+        self.missing_details.set_line_wrap(True)
+        self.missing_details.set_selectable(True)
+        add_class(self.missing_details, "muted")
+        self.missing_card.pack_start(self.missing_details, False, False, 0)
+
+        self.missing_command = ""
+        copy_command = Gtk.Button.new_with_label("Copy command")
+        copy_command.set_halign(Gtk.Align.START)
+        copy_command.connect("clicked", self.copy_install_command)
+        self.missing_card.pack_start(copy_command, False, False, 0)
+
         devices_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
         devices_card.set_border_width(16)
         add_class(devices_card, "card")
@@ -236,7 +261,10 @@ class OrbitWindow(Gtk.Window):
         footer.pack_end(footer_label, True, True, 0)
 
         self.pending_card.hide()
+        self.missing_card.set_no_show_all(True)
+        self.missing_card.hide()
         self.connect("destroy", Gtk.main_quit)
+        self.check_requirements()
         self.refresh()
         GLib.timeout_add_seconds(POLL_SECONDS, self.refresh)
 
@@ -251,6 +279,44 @@ class OrbitWindow(Gtk.Window):
         dialog.format_secondary_text(message)
         dialog.run()
         dialog.destroy()
+
+    def check_requirements(self):
+        """Asks orbit-doctor which optional packages are missing and shows the install command."""
+        doctor = shutil.which("orbit-doctor")
+        if not doctor:
+            return
+
+        def worker():
+            try:
+                result = subprocess.run(
+                    [doctor, "--packages"],
+                    capture_output=True,
+                    text=True,
+                    timeout=15,
+                    check=False,
+                )
+                packages = result.stdout.strip()
+            except (OSError, subprocess.SubprocessError):
+                return
+            if packages:
+                GLib.idle_add(self.show_missing, packages)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def show_missing(self, packages):
+        self.missing_command = "sudo apt install " + packages
+        self.missing_details.set_text(
+            "Some Orbit features need extra packages (clipboard, remote input, notifications).\n"
+            + self.missing_command
+        )
+        self.missing_card.set_no_show_all(False)
+        self.missing_card.show_all()
+        return False
+
+    def copy_install_command(self, _button):
+        clipboard = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
+        clipboard.set_text(self.missing_command, -1)
+        self.set_notice("Install command copied. Paste it in a terminal.")
 
     def set_notice(self, message):
         self.notice.set_text(message)
