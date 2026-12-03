@@ -1,3 +1,4 @@
+#![allow(deprecated)]
 use orbit_core::{Packet, PacketReader};
 use orbit_net::{tls, Identity};
 use rustls::pki_types::ServerName;
