@@ -178,3 +178,13 @@ Not done / open:
 - Android does not re-discover the desktop if its IP changes while reconnecting.
 - GTK window changes were only syntax-checked, not run.
 - Everything still needs the device checks in `docs/DEVICE_ACCEPTANCE.md`.
+
+## Auto-discovery, setup and AppImage (Claude, 2026-12-04)
+
+- The desktop advertises `_orbit._tcp` with TXT `id` = its device id. The phone (`DesktopDiscovery.find`, `LinkController.run/autoConnect`) re-finds a trusted desktop by that id after an IP change and connects automatically at launch.
+- Android: setup checklist in `ConnectScreen` (`ui/SetupChecks.kt`) and an editable phone name (`LinkController.setDeviceName`).
+- `packaging/orbit-doctor` reports missing packages (exit 0/1/2; `--packages`, `--required`). Used by `orbitctl doctor`, the GTK "Missing on this computer" card and the AppImage launcher.
+- AppImage: `scripts/build-appimage.sh`, `packaging/AppRun`, CI artifact `orbit-desktop-appimage` (`Orbit-x86_64.AppImage`). Running it needs `libfuse2`. `AppRun --install-autostart` starts the daemon at login.
+- The GTK window no longer autostarts at login; the systemd user service still starts `orbitd`.
+- `desktop/Cargo.lock` is committed; CI uses `--locked`. rustls deprecation of `ring::default_provider` is allowed with `#[allow(deprecated)]`.
+- Not verified on real devices: auto-discovery, setup checklist, GTK card, AppImage launch. See `docs/DEVICE_ACCEPTANCE.md`.
