@@ -55,6 +55,10 @@ where
     };
     if trusted {
         state.register_connection(device_id.clone(), outbound_tx.clone());
+        tokio::spawn(crate::notification::notify_local(
+            "Orbit connected".to_string(),
+            format!("Linked to {}", paired_name(state, &device_id)),
+        ));
     }
 
     let identity = Packet::new(
@@ -196,14 +200,17 @@ where
                         {
                             remote_event_times.pop_front();
                         }
-                        if remote_event_times.len() >= 30 {
+                        if remote_event_times.len() >= 120 {
                             Packet::new(
                                 "orbit.remote.result",
                                 json!({ "ok": false, "reason": "Remote input rate limit exceeded" }),
                             )
                         } else {
                             remote_event_times.push_back(now);
+                            let is_move = packet.body["action"].as_str() == Some("move");
                             match crate::remote_input::execute(&packet.body).await {
+                                // Pointer moves are fire-and-forget: a reply per move only adds traffic.
+                                Ok(()) if is_move => continue,
                                 Ok(()) => Packet::new("orbit.remote.result", json!({ "ok": true })),
                                 Err(error) => Packet::new(
                                     "orbit.remote.result",
@@ -291,6 +298,13 @@ where
                                 device_id,
                                 path.display()
                             );
+                            tokio::spawn(crate::notification::notify_local(
+                                "File received".to_string(),
+                                format!(
+                                    "{} saved in Downloads/Orbit",
+                                    path.file_name().and_then(|v| v.to_str()).unwrap_or("file")
+                                ),
+                            ));
                             send(stream, &Packet::new("orbit.file.result", json!({
                                 "transferId": transfer_id,
                                 "ok": true,
@@ -349,6 +363,16 @@ where
     send(stream, &packet).await
 }
 
+fn paired_name(state: &State, device_id: &str) -> String {
+    state
+        .status()
+        .paired
+        .iter()
+        .find(|device| device.device_id == device_id)
+        .map(|device| device.name.clone())
+        .unwrap_or_else(|| "your phone".to_string())
+}
+
 struct ConnectionGuard {
     state: Arc<State>,
     device_id: String,
@@ -362,6 +386,15 @@ impl Drop for ConnectionGuard {
             .unregister_connection(&self.device_id, &self.sender)
         {
             self.state.cancel_transfers_for_device(&self.device_id);
+            if self.state.is_trusted_device(&self.device_id) {
+                tokio::spawn(crate::notification::notify_local(
+                    "Orbit disconnected".to_string(),
+                    format!(
+                        "{} is no longer connected",
+                        paired_name(&self.state, &self.device_id)
+                    ),
+                ));
+            }
         }
     }
 }

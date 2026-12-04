@@ -69,9 +69,6 @@ fun ConnectScreen(controller: LinkController) {
     val sendFileLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         uri?.let(controller::sendFile)
     }
-    val saveFileLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("*/*")) { uri ->
-        if (uri != null) controller.acceptIncomingFile(uri) else controller.rejectIncomingFile()
-    }
     val notificationPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
     val context = LocalContext.current
     val discovery = remember { DesktopDiscovery(context) }
@@ -323,9 +320,12 @@ fun ConnectScreen(controller: LinkController) {
                             onDragCancel = { flush() },
                         ) { change, dragAmount ->
                             change.consume()
-                            pendingX += dragAmount.x
-                            pendingY += dragAmount.y
-                            if (SystemClock.uptimeMillis() - lastSent >= 40L) flush()
+                            // Faster finger movement travels further, like a real touchpad.
+                            val speed = kotlin.math.hypot(dragAmount.x, dragAmount.y)
+                            val gain = (1.2f + speed / 25f).coerceAtMost(3f)
+                            pendingX += dragAmount.x * gain
+                            pendingY += dragAmount.y * gain
+                            if (SystemClock.uptimeMillis() - lastSent >= 25L) flush()
                         }
                     },
                 contentAlignment = Alignment.Center,
@@ -380,7 +380,7 @@ fun ConnectScreen(controller: LinkController) {
                 Text(offer.name, color = OrbitColors.Text, fontWeight = FontWeight.SemiBold)
                 Muted("${offer.size} bytes · SHA-256 verified after transfer")
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Button(onClick = { saveFileLauncher.launch(offer.name) }) { Text("Save file") }
+                    Button(onClick = { controller.acceptIncomingFileToDownloads() }) { Text("Save to Downloads/Orbit") }
                     OutlinedButton(onClick = { controller.rejectIncomingFile() }) { Text("Reject") }
                 }
             }

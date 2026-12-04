@@ -15,7 +15,11 @@ import android.os.BatteryManager
 import android.os.Environment
 import android.os.StatFs
 import android.util.Base64
+import android.content.ContentValues
 import android.provider.DocumentsContract
+import android.provider.MediaStore
+import android.webkit.MimeTypeMap
+import app.orbit.android.ActivityNotifier
 import android.provider.OpenableColumns
 import app.orbit.android.core.Packet
 import app.orbit.android.core.Pairing
@@ -117,13 +121,29 @@ private sealed interface Event {
 private const val PAIRING_TIMEOUT_MS = 60_000L
 private const val DEFAULT_PORT = 17160
 private const val FIRST_LOOKUP_MS = 3_000L
-private const val RETRY_LOOKUP_MS = 5_000L
+private const val RETRY_LOOKUP_MS = 2_500L
 
 /** Owns the connection to the desktop and drives it through connect, pair and ping. */
 class LinkController(context: Context, private val scope: CoroutineScope) {
     private val appContext = context.applicationContext
     private val prefs = appContext.getSharedPreferences("orbit", Context.MODE_PRIVATE)
     val trust = TrustStore(File(appContext.filesDir, "trusted.json"))
+    private val notifier = ActivityNotifier(appContext)
+
+    init {
+        scope.launch {
+            var wasConnected = false
+            state.collect { current ->
+                val connected = current is LinkState.Connected
+                if (connected && !wasConnected) {
+                    notifier.notify("Orbit connected", "Linked to ${(current as LinkState.Connected).peer.deviceName}", ActivityNotifier.CONNECTION_SLOT)
+                } else if (!connected && wasConnected) {
+                    notifier.notify("Orbit disconnected", "Reconnecting automatically when the desktop is reachable", ActivityNotifier.CONNECTION_SLOT)
+                }
+                wasConnected = connected
+            }
+        }
+    }
 
     private val identityDeferred: Deferred<Result<Identity>> =
         scope.async(Dispatchers.IO, start = CoroutineStart.LAZY) { runCatching { Identity.loadOrCreate() } }
@@ -216,6 +236,39 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
     fun ping() = post(Command.Ping)
     fun sendFile(uri: Uri) = post(Command.SendFile(uri))
     fun acceptIncomingFile(uri: Uri) = post(Command.AcceptIncomingFile(uri))
+
+    /** Saves the offered file into Downloads/Orbit without asking where to put it. */
+    fun acceptIncomingFileToDownloads() {
+        val offer = mutableIncomingFileOffer.value ?: return
+        scope.launch(Dispatchers.IO) {
+            try {
+                post(Command.AcceptIncomingFile(createDownloadsEntry(offer.name)))
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                mutableTransferStatus.value = "Cannot save ${offer.name}: ${describe(e)}"
+                post(Command.RejectIncomingFile)
+            }
+        }
+    }
+
+    private fun createDownloadsEntry(name: String): Uri {
+        val extension = name.substringAfterLast('.', "").lowercase()
+        val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension) ?: "application/octet-stream"
+        val values = ContentValues().apply {
+            put(MediaStore.Downloads.DISPLAY_NAME, name)
+            put(MediaStore.Downloads.MIME_TYPE, mime)
+            put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/Orbit")
+            put(MediaStore.Downloads.IS_PENDING, 1)
+        }
+        return appContext.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+            ?: throw IOException("Cannot create a file in Downloads/Orbit")
+    }
+
+    private fun markDownloadComplete(uri: Uri) {
+        runCatching {
+            appContext.contentResolver.update(uri, ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }, null, null)
+        }
+    }
     fun rejectIncomingFile() = post(Command.RejectIncomingFile)
     fun sendClipboard() = post(Command.SendClipboard)
     fun sendRemoteInput(action: String, dx: Int = 0, dy: Int = 0, button: Int = 1) =
@@ -288,11 +341,14 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
             if (!reconnectRequested) break
             attempt += 1
             mutableState.value = LinkState.Reconnecting(attempt)
-            // Looking for the desktop doubles as the pause before the next attempt.
-            val started = System.currentTimeMillis()
-            if (!locate(RETRY_LOOKUP_MS)) {
-                val backoff = (1_000L shl (attempt - 1).coerceAtMost(5)).coerceAtMost(30_000L)
-                delay((backoff - (System.currentTimeMillis() - started)).coerceAtLeast(0L))
+            // The first retry goes straight to the last known address. If that fails, look for the
+            // desktop (its address may have changed); the lookup doubles as the pause between attempts.
+            if (attempt >= 2) {
+                val started = System.currentTimeMillis()
+                if (!locate(RETRY_LOOKUP_MS)) {
+                    val backoff = (500L shl (attempt - 2).coerceAtMost(4)).coerceAtMost(8_000L)
+                    delay((backoff - (System.currentTimeMillis() - started)).coerceAtLeast(0L))
+                }
             }
         }
         if (!reconnectRequested) mutableState.value = LinkState.Idle
@@ -602,10 +658,14 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
                                     }
                                     val ok = active.received == active.offer.size &&
                                         expectedHash.isNotEmpty() && actualHash.equals(expectedHash, true) && closeOk
-                                    if (!ok) discardPartialFile(active.uri)
+                                    if (ok) markDownloadComplete(active.uri) else discardPartialFile(active.uri)
                                     receivingFile = null
                                     mutableTransferStatus.value =
-                                        if (ok) "Saved ${active.offer.name}" else "Could not verify ${active.offer.name}; the partial file was removed"
+                                        if (ok) "Saved ${active.offer.name} to Downloads/Orbit" else "Could not verify ${active.offer.name}; the partial file was removed"
+                                    notifier.notify(
+                                        if (ok) "File received" else "File transfer failed",
+                                        if (ok) "${active.offer.name} is in Downloads/Orbit" else "Could not verify ${active.offer.name}",
+                                    )
 
                                     send(Packet.create("orbit.file.result", JSONObject()
                                         .put("transferId", transferId)
@@ -665,6 +725,10 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
                                     val reason = packet.body.optString("reason").ifBlank { "unknown error" }
                                     mutableTransferStatus.value =
                                         if (failed) "The desktop could not receive ${outgoing.name}: $reason" else "Sent ${outgoing.name}"
+                                    notifier.notify(
+                                        if (failed) "File transfer failed" else "File sent",
+                                        if (failed) "${outgoing.name}: $reason" else "${outgoing.name} reached your desktop",
+                                    )
                                     outgoingFile = null
                                 }
                                 if (receivingFile?.offer?.transferId == transferId) {
@@ -902,6 +966,7 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
     }
 
     private fun discardPartialFile(uri: Uri) {
-        runCatching { DocumentsContract.deleteDocument(appContext.contentResolver, uri) }
+        val removed = runCatching { appContext.contentResolver.delete(uri, null, null) > 0 }.getOrDefault(false)
+        if (!removed) runCatching { DocumentsContract.deleteDocument(appContext.contentResolver, uri) }
     }
 }

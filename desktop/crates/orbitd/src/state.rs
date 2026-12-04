@@ -48,6 +48,15 @@ impl State {
         }
     }
 
+    pub fn is_trusted_device(&self, device_id: &str) -> bool {
+        self.trust
+            .lock()
+            .unwrap()
+            .devices()
+            .iter()
+            .any(|device| device.device_id == device_id)
+    }
+
     pub fn is_trusted(&self, fingerprint: &str) -> bool {
         self.trust.lock().unwrap().is_trusted(fingerprint)
     }
