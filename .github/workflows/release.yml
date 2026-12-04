@@ -1,6 +1,6 @@
 name: Release
 
-# Publishes the phone app, the AppImage and the .deb as one numbered release. Orbit's built-in
+# Publishes the phone app, the AppImage and the .deb as one release (v0.1.0, v0.1.1, ...). Orbit's built-in
 # update check reads the latest release, so a push to main is what updates your devices.
 on:
   push:
@@ -16,12 +16,32 @@ concurrency:
   group: release
   cancel-in-progress: false
 
-env:
-  ORBIT_BUILD: ${{ github.run_number }}
-
 jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      code: ${{ steps.v.outputs.code }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Work out the next version
+        id: v
+        run: |
+          # VERSION holds "major.minor" (edit it for bigger releases); the patch counts earlier releases.
+          base="$(tr -d '[:space:]' < VERSION)"
+          patch="$(git tag -l "v${base}.*" | wc -l)"
+          IFS=. read -r major minor <<< "$base"
+          echo "version=${base}.${patch}" >> "$GITHUB_OUTPUT"
+          echo "code=$((major * 1000000 + minor * 1000 + patch))" >> "$GITHUB_OUTPUT"
+
   desktop:
+    needs: version
     runs-on: ubuntu-22.04
+    env:
+      ORBIT_BUILD: ${{ needs.version.outputs.code }}
+      ORBIT_VERSION: ${{ needs.version.outputs.version }}
     steps:
       - uses: actions/checkout@v4
       - name: Install Rust
@@ -53,6 +73,7 @@ jobs:
             dist/Orbit-x86_64.AppImage
 
   android:
+    needs: version
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -81,7 +102,7 @@ jobs:
           ORBIT_KEYSTORE_PASSWORD: ${{ secrets.ORBIT_KEYSTORE_PASSWORD }}
           ORBIT_KEY_ALIAS: ${{ secrets.ORBIT_KEY_ALIAS }}
           ORBIT_KEY_PASSWORD: ${{ secrets.ORBIT_KEY_PASSWORD }}
-        run: ./gradlew assembleDebug -PbuildNumber=${{ github.run_number }}
+        run: ./gradlew assembleDebug -PbuildNumber=${{ needs.version.outputs.code }} -PversionName=${{ needs.version.outputs.version }}
       - name: Name the asset
         run: cp android/build/outputs/apk/debug/*.apk orbit-android.apk
       - uses: actions/upload-artifact@v4
@@ -91,7 +112,7 @@ jobs:
 
   publish:
     if: github.event_name != 'pull_request'
-    needs: [desktop, android]
+    needs: [version, desktop, android]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -103,16 +124,16 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           ls -l assets
-          gh release create "build-${{ github.run_number }}" assets/* \
+          gh release create "v${{ needs.version.outputs.version }}" assets/* \
             --repo "${{ github.repository }}" \
             --target "${{ github.sha }}" \
-            --title "Orbit build ${{ github.run_number }}" \
-            --notes "Automatic build ${{ github.run_number }} of ${{ github.sha }}. Orbit's update check installs this on your devices." \
+            --title "Orbit ${{ needs.version.outputs.version }}" \
+            --notes "Orbit ${{ needs.version.outputs.version }} (commit ${{ github.sha }}). Orbit's update check installs this on your devices." \
             --latest
       - name: Keep only the newest releases
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release list --repo "${{ github.repository }}" --limit 100 --json tagName --jq '.[].tagName' \
-            | grep '^build-' | sort -t- -k2 -n -r | tail -n +6 \
-            | xargs -r -I{} gh release delete {} --repo "${{ github.repository }}" --cleanup-tag --yes
+            | grep '^v' | sort -V -r | tail -n +6 \
+            | xargs -r -I{} gh release delete {} --repo "${{ github.repository }}" --yes

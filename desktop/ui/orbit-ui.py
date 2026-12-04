@@ -145,20 +145,22 @@ def installed_build():
 
 
 def fetch_latest_release():
-    """Returns {"build", "appimage", "deb"} for the newest release, or None."""
+    """Returns {"version", "build", "appimage", "deb"} for the newest release, or None."""
     request_obj = urllib.request.Request(RELEASE_API, headers={"Accept": "application/vnd.github+json"})
     with urllib.request.urlopen(request_obj, timeout=10) as response:
         release = json.load(response)
-    match = re.fullmatch(r"build-(\d+)", str(release.get("tag_name", "")))
+    match = re.fullmatch(r"v(\d+)\.(\d+)\.(\d+)", str(release.get("tag_name", "")))
     if not match:
         return None
+    major, minor, patch = (int(part) for part in match.groups())
     urls = {}
     for asset in release.get("assets", []):
         url = str(asset.get("browser_download_url", ""))
         if url.startswith(RELEASE_URL_PREFIX):
             urls[asset.get("name")] = url
     return {
-        "build": int(match.group(1)),
+        "version": "{}.{}.{}".format(major, minor, patch),
+        "build": major * 1_000_000 + minor * 1_000 + patch,
         "appimage": urls.get("Orbit-x86_64.AppImage"),
         "deb": urls.get("orbit-desktop.deb"),
     }
@@ -452,11 +454,11 @@ class OrbitWindow(Gtk.Window):
         self.update_release = latest
         appimage = os.environ.get("APPIMAGE")
         if appimage and latest["appimage"]:
-            text = "Build {} is available. Orbit will replace this AppImage and ask you to reopen it.".format(latest["build"])
+            text = "Version {} is available. Orbit will replace this AppImage and ask you to reopen it.".format(latest["version"])
         elif latest["deb"]:
-            text = "Build {} is available. Orbit will download the package; install it with the command shown afterwards.".format(latest["build"])
+            text = "Version {} is available. Orbit will download the package; install it with the command shown afterwards.".format(latest["version"])
         else:
-            text = "Build {} is available, but it has no download for this install.".format(latest["build"])
+            text = "Version {} is available, but it has no download for this install.".format(latest["version"])
             self.update_button.set_sensitive(False)
         self.update_details.set_text(text)
         self.update_card.set_no_show_all(False)
@@ -482,7 +484,7 @@ class OrbitWindow(Gtk.Window):
                     os.replace(staged, appimage)
                     # The running service is the old version; stop it so the next launch starts the new one.
                     subprocess.run(["pkill", "-x", "orbitd"], check=False)
-                    GLib.idle_add(self.update_done, "Updated. Close and reopen Orbit to use build {}.".format(latest["build"]))
+                    GLib.idle_add(self.update_done, "Updated. Close and reopen Orbit to use version {}.".format(latest["version"]))
                 else:
                     directory = Path.home() / "Downloads" / "Orbit"
                     directory.mkdir(parents=True, exist_ok=True)

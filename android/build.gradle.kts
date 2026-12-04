@@ -30,10 +30,10 @@ android {
         applicationId = "app.orbit.android"
         minSdk = 29
         targetSdk = 35
-        // CI passes -PbuildNumber=<release run number>; update checks compare this number.
-        val buildNumber = (project.findProperty("buildNumber") as String?)?.toIntOrNull() ?: 1
-        versionCode = buildNumber
-        versionName = "0.1.$buildNumber"
+        // CI passes -PbuildNumber (major*1000000 + minor*1000 + patch) and -PversionName (for example
+        // 0.1.3); update checks compare the number.
+        versionCode = (project.findProperty("buildNumber") as String?)?.toIntOrNull() ?: 1
+        versionName = (project.findProperty("versionName") as String?) ?: "0.0.0-dev"
     }
 
     // A fixed signing key is what lets Android install an update over the installed app.

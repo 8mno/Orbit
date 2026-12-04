@@ -478,7 +478,7 @@ private fun UpdatePanel() {
             try {
                 available = updater.check()
                 prefs.edit().putLong("lastUpdateCheck", System.currentTimeMillis()).apply()
-                message = if (available != null) "Build ${available!!.build} is available." else if (manual) "Orbit is up to date." else ""
+                message = if (available != null) "Version ${available!!.version} is available." else if (manual) "Orbit is up to date." else ""
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 message = if (manual) "Could not check for updates: ${e.message ?: "no connection"}" else ""
@@ -494,7 +494,7 @@ private fun UpdatePanel() {
     }
 
     Panel("Updates") {
-        Muted("Installed build ${updater.installedBuild}. Updates come from this project's GitHub releases; Android asks you to confirm each install.")
+        Muted("Installed version ${updater.installedVersion}. Updates come from this project's GitHub releases; Android asks you to confirm each install.")
         if (message.isNotBlank()) Text(message, color = OrbitColors.AccentLight)
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             OutlinedButton(enabled = !busy, onClick = { check(true) }) { Text("Check for updates") }
