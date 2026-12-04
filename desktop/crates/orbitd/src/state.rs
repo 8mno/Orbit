@@ -14,6 +14,9 @@ struct Pending {
     decision: Option<oneshot::Sender<bool>>,
 }
 
+/// Device that owns an outgoing transfer, and where the answer to its offer is delivered.
+type PendingApproval = (String, oneshot::Sender<Option<u64>>);
+
 /// Another pairing request is already waiting for the user.
 #[derive(Debug)]
 pub struct Busy;
@@ -26,7 +29,7 @@ pub struct State {
     trust: Mutex<TrustStore>,
     pending: Mutex<Option<Pending>>,
     connections: Mutex<HashMap<String, mpsc::Sender<Packet>>>,
-    outgoing_transfers: Mutex<HashMap<String, (String, oneshot::Sender<Option<u64>>)>>,
+    outgoing_transfers: Mutex<HashMap<String, PendingApproval>>,
     outgoing_results: Mutex<HashMap<String, (String, oneshot::Sender<bool>)>>,
     device_status: Mutex<HashMap<String, DeviceStatus>>,
     remote_control_enabled: AtomicBool,
