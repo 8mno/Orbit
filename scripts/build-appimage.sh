@@ -20,6 +20,8 @@ trap 'rm -rf "$(dirname "$APPDIR")"' EXIT
 install -Dm755 "$ROOT/desktop/target/release/orbitd" "$APPDIR/usr/bin/orbitd"
 install -Dm755 "$ROOT/desktop/target/release/orbitctl" "$APPDIR/usr/bin/orbitctl"
 install -Dm755 "$ROOT/desktop/ui/orbit-ui.py" "$APPDIR/usr/bin/orbit-ui"
+mkdir -p "$APPDIR/usr/share/orbit"
+echo "${ORBIT_BUILD:-0}" > "$APPDIR/usr/share/orbit/build"
 install -Dm755 "$ROOT/packaging/orbit-doctor" "$APPDIR/usr/bin/orbit-doctor"
 install -Dm755 "$ROOT/packaging/AppRun" "$APPDIR/AppRun"
 install -Dm644 "$ROOT/packaging/orbit-appimage.desktop" "$APPDIR/orbit.desktop"

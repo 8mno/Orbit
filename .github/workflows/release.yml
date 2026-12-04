@@ -1,0 +1,118 @@
+name: Release
+
+# Publishes the phone app, the AppImage and the .deb as one numbered release. Orbit's built-in
+# update check reads the latest release, so a push to main is what updates your devices.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  pull_request:
+    paths: [".github/workflows/release.yml"]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  ORBIT_BUILD: ${{ github.run_number }}
+
+jobs:
+  desktop:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust
+        run: rustup toolchain install stable --profile minimal
+      - name: Install packaging tools
+        run: sudo apt-get update && sudo apt-get install -y dpkg-dev
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop
+      - name: Build binaries
+        working-directory: desktop
+        run: cargo build --release --locked --workspace
+      - name: Build .deb
+        run: scripts/build-deb.sh "$PWD/dist"
+      - name: Build AppImage
+        run: |
+          curl -fsSL -o /tmp/appimagetool https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          chmod +x /tmp/appimagetool
+          APPIMAGETOOL=/tmp/appimagetool scripts/build-appimage.sh "$PWD/dist"
+      - name: Name the assets
+        run: |
+          mv dist/orbit_*.deb dist/orbit-desktop.deb
+          ls -l dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-release
+          path: |
+            dist/orbit-desktop.deb
+            dist/Orbit-x86_64.AppImage
+
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Accept SDK licenses
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+      - name: Restore signing key
+        id: key
+        env:
+          KEYSTORE_B64: ${{ secrets.ORBIT_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/orbit.keystore"
+            echo "path=$RUNNER_TEMP/orbit.keystore" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::ORBIT_KEYSTORE_B64 is not set; the APK is signed with a throwaway debug key and cannot update an installed Orbit."
+          fi
+      - name: Build APK
+        working-directory: android
+        env:
+          ORBIT_KEYSTORE_PATH: ${{ steps.key.outputs.path }}
+          ORBIT_KEYSTORE_PASSWORD: ${{ secrets.ORBIT_KEYSTORE_PASSWORD }}
+          ORBIT_KEY_ALIAS: ${{ secrets.ORBIT_KEY_ALIAS }}
+          ORBIT_KEY_PASSWORD: ${{ secrets.ORBIT_KEY_PASSWORD }}
+        run: ./gradlew assembleDebug -PbuildNumber=${{ github.run_number }}
+      - name: Name the asset
+        run: cp android/build/outputs/apk/debug/*.apk orbit-android.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-release
+          path: orbit-android.apk
+
+  publish:
+    if: github.event_name != 'pull_request'
+    needs: [desktop, android]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: assets
+          merge-multiple: true
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ls -l assets
+          gh release create "build-${{ github.run_number }}" assets/* \
+            --repo "${{ github.repository }}" \
+            --target "${{ github.sha }}" \
+            --title "Orbit build ${{ github.run_number }}" \
+            --notes "Automatic build ${{ github.run_number }} of ${{ github.sha }}. Orbit's update check installs this on your devices." \
+            --latest
+      - name: Keep only the newest releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release list --repo "${{ github.repository }}" --limit 100 --json tagName --jq '.[].tagName' \
+            | grep '^build-' | sort -t- -k2 -n -r | tail -n +6 \
+            | xargs -r -I{} gh release delete {} --repo "${{ github.repository }}" --cleanup-tag --yes

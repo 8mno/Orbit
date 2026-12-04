@@ -42,6 +42,8 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -298,6 +300,8 @@ fun ConnectScreen(controller: LinkController) {
             }) { Text("Allow Orbit notifications on this phone") }
         }
 
+        UpdatePanel()
+
         Panel("Remote control") {
             Muted("Enable Orbit under Android Accessibility settings to allow your paired desktop to control this phone. Enable remote input on Linux separately to control the desktop from here.")
             OutlinedButton(onClick = {
@@ -452,5 +456,76 @@ private fun SetupRow(done: Boolean, title: String, actionLabel: String? = null, 
             modifier = Modifier.weight(1f),
         )
         if (!done && actionLabel != null) OutlinedButton(onClick = onAction) { Text(actionLabel) }
+    }
+}
+
+@Composable
+private fun UpdatePanel() {
+    val context = LocalContext.current
+    val updater = remember { app.orbit.android.update.Updater(context) }
+    val prefs = remember { context.getSharedPreferences("orbit", android.content.Context.MODE_PRIVATE) }
+    val scope = rememberCoroutineScope()
+    var available by remember { mutableStateOf<app.orbit.android.update.UpdateInfo?>(null) }
+    var message by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var automatic by remember { mutableStateOf(prefs.getBoolean("autoUpdateCheck", true)) }
+
+    fun check(manual: Boolean) {
+        if (busy) return
+        busy = true
+        if (manual) message = "Checking…"
+        scope.launch {
+            try {
+                available = updater.check()
+                prefs.edit().putLong("lastUpdateCheck", System.currentTimeMillis()).apply()
+                message = if (available != null) "Build ${available!!.build} is available." else if (manual) "Orbit is up to date." else ""
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                message = if (manual) "Could not check for updates: ${e.message ?: "no connection"}" else ""
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        val last = prefs.getLong("lastUpdateCheck", 0L)
+        if (automatic && System.currentTimeMillis() - last > 24L * 3600 * 1000) check(false)
+    }
+
+    Panel("Updates") {
+        Muted("Installed build ${updater.installedBuild}. Updates come from this project's GitHub releases; Android asks you to confirm each install.")
+        if (message.isNotBlank()) Text(message, color = OrbitColors.AccentLight)
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            OutlinedButton(enabled = !busy, onClick = { check(true) }) { Text("Check for updates") }
+            available?.let { info ->
+                Button(enabled = !busy, onClick = {
+                    busy = true
+                    message = "Downloading…"
+                    scope.launch {
+                        try {
+                            val apk = updater.download(info) { percent -> message = "Downloading… $percent%" }
+                            message = if (updater.install(apk)) "Confirm the install on the next screen." else "Allow installs from Orbit, then tap Update again."
+                        } catch (e: Exception) {
+                            if (e is kotlinx.coroutines.CancellationException) throw e
+                            message = "Update failed: ${e.message ?: "download error"}"
+                        } finally {
+                            busy = false
+                        }
+                    }
+                }) { Text("Update") }
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text("Check once a day", color = OrbitColors.Text, modifier = Modifier.weight(1f))
+            Switch(checked = automatic, onCheckedChange = {
+                automatic = it
+                prefs.edit().putBoolean("autoUpdateCheck", it).apply()
+            })
+        }
     }
 }

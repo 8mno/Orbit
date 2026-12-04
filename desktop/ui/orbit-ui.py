@@ -6,9 +6,11 @@ import os
 import re
 import shutil
 import socket
+import stat
 import subprocess
 import threading
 import time
+import urllib.request
 from pathlib import Path
 
 import gi
@@ -21,6 +23,9 @@ POLL_SECONDS = 3
 QUICK_TIMEOUT = 2.0
 # `send-file` answers only after the phone has accepted and verified the whole file.
 TRANSFER_TIMEOUT = 3600.0
+RELEASE_API = "https://api.github.com/repos/8mno/Orbit/releases/latest"
+RELEASE_URL_PREFIX = "https://github.com/8mno/Orbit/releases/download/"
+CHECK_INTERVAL_SECONDS = 24 * 3600
 DEVICE_ID_RE = re.compile(r"^[0-9a-f]{32}$")
 
 CSS = b"""
@@ -114,6 +119,67 @@ def request(command, timeout=QUICK_TIMEOUT):
     if "error" in result:
         raise RuntimeError(str(result["error"]))
     return result
+
+
+def config_dir():
+    override = os.environ.get("ORBIT_CONFIG_DIR")
+    if override:
+        return Path(override)
+    base = os.environ.get("XDG_CONFIG_HOME") or os.path.join(os.path.expanduser("~"), ".config")
+    return Path(base) / "orbit"
+
+
+def installed_build():
+    """Release run number this install was built from (0 for local builds)."""
+    candidates = []
+    appdir = os.environ.get("APPDIR")
+    if appdir:
+        candidates.append(Path(appdir) / "usr/share/orbit/build")
+    candidates.append(Path("/usr/share/orbit/build"))
+    for path in candidates:
+        try:
+            return int(path.read_text().strip())
+        except (OSError, ValueError):
+            continue
+    return 0
+
+
+def fetch_latest_release():
+    """Returns {"build", "appimage", "deb"} for the newest release, or None."""
+    request_obj = urllib.request.Request(RELEASE_API, headers={"Accept": "application/vnd.github+json"})
+    with urllib.request.urlopen(request_obj, timeout=10) as response:
+        release = json.load(response)
+    match = re.fullmatch(r"build-(\d+)", str(release.get("tag_name", "")))
+    if not match:
+        return None
+    urls = {}
+    for asset in release.get("assets", []):
+        url = str(asset.get("browser_download_url", ""))
+        if url.startswith(RELEASE_URL_PREFIX):
+            urls[asset.get("name")] = url
+    return {
+        "build": int(match.group(1)),
+        "appimage": urls.get("Orbit-x86_64.AppImage"),
+        "deb": urls.get("orbit-desktop.deb"),
+    }
+
+
+def download(url, target, progress=None):
+    if not url.startswith(RELEASE_URL_PREFIX):
+        raise RuntimeError("refusing to download from an unexpected address")
+    with urllib.request.urlopen(url, timeout=30) as response, open(target, "wb") as output:
+        total = int(response.headers.get("Content-Length") or 0)
+        done = 0
+        while True:
+            chunk = response.read(256 * 1024)
+            if not chunk:
+                break
+            output.write(chunk)
+            done += len(chunk)
+            if progress and total:
+                progress(done * 100 // total)
+        if total and done != total:
+            raise RuntimeError("download was incomplete")
 
 
 def add_class(widget, name):
@@ -229,6 +295,29 @@ class OrbitWindow(Gtk.Window):
         copy_command.connect("clicked", self.copy_install_command)
         self.missing_card.pack_start(copy_command, False, False, 0)
 
+        self.update_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        self.update_card.set_border_width(16)
+        add_class(self.update_card, "card")
+        root.pack_start(self.update_card, False, False, 0)
+
+        update_heading = Gtk.Label(label="Update available")
+        update_heading.set_xalign(0)
+        add_class(update_heading, "title")
+        self.update_card.pack_start(update_heading, False, False, 0)
+
+        self.update_details = Gtk.Label()
+        self.update_details.set_xalign(0)
+        self.update_details.set_line_wrap(True)
+        self.update_details.set_selectable(True)
+        add_class(self.update_details, "muted")
+        self.update_card.pack_start(self.update_details, False, False, 0)
+
+        self.update_release = None
+        self.update_button = Gtk.Button.new_with_label("Update now")
+        self.update_button.set_halign(Gtk.Align.START)
+        self.update_button.connect("clicked", self.apply_update)
+        self.update_card.pack_start(self.update_button, False, False, 0)
+
         devices_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
         devices_card.set_border_width(16)
         add_class(devices_card, "card")
@@ -256,6 +345,10 @@ class OrbitWindow(Gtk.Window):
         refresh.connect("clicked", lambda _button: self.refresh())
         footer.pack_start(refresh, False, False, 0)
 
+        updates_button = Gtk.Button.new_with_label("Check for updates")
+        updates_button.connect("clicked", lambda _button: self.check_updates(manual=True))
+        footer.pack_start(updates_button, False, False, 0)
+
         footer_label = Gtk.Label(label="Local network • TLS 1.3")
         footer_label.set_xalign(1)
         add_class(footer_label, "muted")
@@ -264,8 +357,11 @@ class OrbitWindow(Gtk.Window):
         self.pending_card.hide()
         self.missing_card.set_no_show_all(True)
         self.missing_card.hide()
+        self.update_card.set_no_show_all(True)
+        self.update_card.hide()
         self.connect("destroy", Gtk.main_quit)
         self.check_requirements()
+        self.check_updates(manual=False)
         self.refresh()
         GLib.timeout_add_seconds(POLL_SECONDS, self.refresh)
 
@@ -318,6 +414,92 @@ class OrbitWindow(Gtk.Window):
         clipboard = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
         clipboard.set_text(self.missing_command, -1)
         self.set_notice("Install command copied. Paste it in a terminal.")
+
+    def check_updates(self, manual):
+        """Looks for a newer release on GitHub: at most once a day automatically, on demand otherwise."""
+        marker = config_dir() / "update-check"
+        if not manual:
+            if os.environ.get("ORBIT_NO_UPDATE_CHECK"):
+                return
+            try:
+                if time.time() - marker.stat().st_mtime < CHECK_INTERVAL_SECONDS:
+                    return
+            except OSError:
+                pass
+        else:
+            self.set_notice("Checking for updates…")
+
+        def worker():
+            try:
+                latest = fetch_latest_release()
+                try:
+                    marker.parent.mkdir(parents=True, exist_ok=True)
+                    marker.touch()
+                except OSError:
+                    pass
+            except (OSError, ValueError) as error:
+                if manual:
+                    GLib.idle_add(self.set_notice, "Could not check for updates: {}".format(error))
+                return
+            if latest and latest["build"] > installed_build():
+                GLib.idle_add(self.show_update, latest)
+            elif manual:
+                GLib.idle_add(self.set_notice, "Orbit is up to date.")
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def show_update(self, latest):
+        self.update_release = latest
+        appimage = os.environ.get("APPIMAGE")
+        if appimage and latest["appimage"]:
+            text = "Build {} is available. Orbit will replace this AppImage and ask you to reopen it.".format(latest["build"])
+        elif latest["deb"]:
+            text = "Build {} is available. Orbit will download the package; install it with the command shown afterwards.".format(latest["build"])
+        else:
+            text = "Build {} is available, but it has no download for this install.".format(latest["build"])
+            self.update_button.set_sensitive(False)
+        self.update_details.set_text(text)
+        self.update_card.set_no_show_all(False)
+        self.update_card.show_all()
+        return False
+
+    def apply_update(self, _button):
+        latest = self.update_release
+        if not latest:
+            return
+        self.update_button.set_sensitive(False)
+        appimage = os.environ.get("APPIMAGE")
+
+        def progress(percent):
+            GLib.idle_add(self.set_notice, "Downloading update… {}%".format(percent))
+
+        def worker():
+            try:
+                if appimage and latest["appimage"]:
+                    staged = appimage + ".new"
+                    download(latest["appimage"], staged, progress)
+                    os.chmod(staged, os.stat(staged).st_mode | stat.S_IXUSR)
+                    os.replace(staged, appimage)
+                    # The running service is the old version; stop it so the next launch starts the new one.
+                    subprocess.run(["pkill", "-x", "orbitd"], check=False)
+                    GLib.idle_add(self.update_done, "Updated. Close and reopen Orbit to use build {}.".format(latest["build"]))
+                else:
+                    directory = Path.home() / "Downloads" / "Orbit"
+                    directory.mkdir(parents=True, exist_ok=True)
+                    target = directory / "orbit-desktop.deb"
+                    download(latest["deb"], str(target), progress)
+                    self.missing_command = "sudo apt install " + str(target)
+                    GLib.idle_add(self.update_done, "Downloaded. Install with: " + self.missing_command)
+            except (OSError, RuntimeError, ValueError) as error:
+                GLib.idle_add(self.update_done, "Update failed: {}".format(error))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def update_done(self, message):
+        self.update_details.set_text(message)
+        self.set_notice(message)
+        self.update_button.set_sensitive(True)
+        return False
 
     def set_notice(self, message):
         self.notice.set_text(message)
