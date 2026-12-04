@@ -253,12 +253,11 @@ where
                         }
                     }
                 }
-                "orbit.file.chunk" if trusted => {
+                "orbit.file.data" if trusted => {
                     let transfer_id = packet.body["transferId"].as_str().unwrap_or("");
                     let offset = packet.body["offset"].as_u64().unwrap_or(u64::MAX);
-                    let data = packet.body["data"].as_str().unwrap_or("");
                     let result = match transfers.get_mut(transfer_id) {
-                        Some(transfer) => transfer.write_chunk(offset, data).await,
+                        Some(transfer) => transfer.write_bytes(offset, &packet.payload).await,
                         None => Err("unknown file transfer".to_string()),
                     };
                     if let Err(error) = result {
@@ -280,8 +279,9 @@ where
                 }
                 "orbit.file.complete" if trusted => {
                     let transfer_id = packet.body["transferId"].as_str().unwrap_or("");
+                    let claimed = packet.body["sha256"].as_str();
                     let result = match transfers.remove(transfer_id) {
-                        Some(transfer) => transfer.finish().await,
+                        Some(transfer) => transfer.finish(claimed).await,
                         None => Err("unknown file transfer".to_string()),
                     };
                     match result {

@@ -51,8 +51,12 @@ if command -v ufw >/dev/null 2>&1; then
   say "  [info]     If the phone cannot find this computer and you use a firewall:"
   say "             sudo ufw allow 17160/tcp && sudo ufw allow 5353/udp"
 fi
-if command -v orbitctl >/dev/null 2>&1 && orbitctl status >/dev/null 2>&1; then
+config_dir="${ORBIT_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/orbit}"
+say "  [info]     Orbit data folder: $config_dir"
+if command -v orbitctl >/dev/null 2>&1 && status="$(orbitctl status 2>&1)"; then
   ok "Background service (orbitd) is running"
+  count="$(printf '%s\n' "$status" | grep -cE ' - (connected|offline)$' || true)"
+  say "  [info]     Paired devices known to the service: $count (see: orbitctl status)"
 else
   say "  [info]     The background service (orbitd) is not running yet."
 fi

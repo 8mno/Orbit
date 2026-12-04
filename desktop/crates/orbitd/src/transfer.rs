@@ -1,8 +1,6 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use base64::engine::general_purpose::STANDARD;
-use base64::Engine;
 use orbit_core::Packet;
 use sha2::{Digest, Sha256};
 use tokio::fs::{self, File, OpenOptions};
@@ -25,7 +23,8 @@ pub struct IncomingTransfer {
     destination_path: PathBuf,
     expected_size: u64,
     received: u64,
-    expected_hash: String,
+    /// Digest announced in the offer; senders may instead send it with `complete`.
+    expected_hash: Option<String>,
     hasher: Sha256,
 }
 
@@ -40,7 +39,7 @@ impl IncomingTransfer {
         if size > MAX_FILE_SIZE {
             return Err("file exceeds the 2 GiB transfer limit".into());
         }
-        if sha256.len() != 64 || !sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
+        if !sha256.is_empty() && !is_sha256_hex(sha256) {
             return Err("invalid SHA-256 digest".into());
         }
 
@@ -63,7 +62,7 @@ impl IncomingTransfer {
         if size > MAX_FILE_SIZE {
             return Err("file exceeds the 2 GiB transfer limit".into());
         }
-        if sha256.len() != 64 || !sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
+        if !sha256.is_empty() && !is_sha256_hex(sha256) {
             return Err("invalid SHA-256 digest".into());
         }
         let safe_name = sanitize_file_name(name)?;
@@ -82,18 +81,25 @@ impl IncomingTransfer {
             destination_path,
             expected_size: size,
             received: 0,
-            expected_hash: sha256.to_ascii_lowercase(),
+            expected_hash: (!sha256.is_empty()).then(|| sha256.to_ascii_lowercase()),
             hasher: Sha256::new(),
         })
     }
 
+    #[cfg(test)]
     pub async fn write_chunk(&mut self, offset: u64, encoded: &str) -> Result<(), String> {
-        if offset != self.received {
-            return Err("file chunk is out of order".into());
-        }
+        use base64::engine::general_purpose::STANDARD;
+        use base64::Engine;
         let bytes = STANDARD
             .decode(encoded)
             .map_err(|_| "invalid base64 file chunk")?;
+        self.write_bytes(offset, &bytes).await
+    }
+
+    pub async fn write_bytes(&mut self, offset: u64, bytes: &[u8]) -> Result<(), String> {
+        if offset != self.received {
+            return Err("file chunk is out of order".into());
+        }
         if bytes.is_empty() || bytes.len() > CHUNK_SIZE {
             return Err("file chunk has an invalid size".into());
         }
@@ -105,15 +111,16 @@ impl IncomingTransfer {
             return Err("file transfer exceeds the announced size".into());
         }
         self.file
-            .write_all(&bytes)
+            .write_all(bytes)
             .await
             .map_err(|e| e.to_string())?;
-        self.hasher.update(&bytes);
+        self.hasher.update(bytes);
         self.received = next;
         Ok(())
     }
 
-    pub async fn finish(mut self) -> Result<PathBuf, String> {
+    /// `claimed` is the digest the sender put in `complete`; it is used when the offer had none.
+    pub async fn finish(mut self, claimed: Option<&str>) -> Result<PathBuf, String> {
         self.file.flush().await.map_err(|e| e.to_string())?;
         self.file.sync_all().await.map_err(|e| e.to_string())?;
         if self.received != self.expected_size {
@@ -122,7 +129,15 @@ impl IncomingTransfer {
         }
         let hasher = std::mem::take(&mut self.hasher);
         let actual_hash = format!("{:x}", hasher.finalize());
-        if actual_hash != self.expected_hash {
+        let expected = match (&self.expected_hash, claimed) {
+            (Some(hash), _) => hash.clone(),
+            (None, Some(hash)) if is_sha256_hex(hash) => hash.to_ascii_lowercase(),
+            _ => {
+                let _ = fs::remove_file(&self.temporary_path).await;
+                return Err("the sender did not provide a SHA-256 digest".into());
+            }
+        };
+        if actual_hash != expected {
             let _ = fs::remove_file(&self.temporary_path).await;
             return Err("file SHA-256 verification failed".into());
         }
@@ -157,6 +172,10 @@ impl Drop for IncomingTransfer {
     }
 }
 
+fn is_sha256_hex(value: &str) -> bool {
+    value.len() == 64 && value.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
 pub async fn send_file(state: &State, device_id: &str, source: &Path) -> Result<(), String> {
     let metadata = fs::metadata(source).await.map_err(|e| e.to_string())?;
     if !metadata.is_file() {
@@ -170,17 +189,7 @@ pub async fn send_file(state: &State, device_id: &str, source: &Path) -> Result<
         .and_then(|v| v.to_str())
         .ok_or("invalid source filename")?;
     let name = sanitize_file_name(name)?;
-    let mut file = File::open(source).await.map_err(|e| e.to_string())?;
-    let mut hasher = Sha256::new();
     let mut buffer = vec![0u8; CHUNK_SIZE];
-    loop {
-        let count = file.read(&mut buffer).await.map_err(|e| e.to_string())?;
-        if count == 0 {
-            break;
-        }
-        hasher.update(&buffer[..count]);
-    }
-    let digest = format!("{:x}", hasher.finalize());
     let transfer_id = format!(
         "{:x}-{:x}",
         SystemTime::now()
@@ -199,7 +208,6 @@ pub async fn send_file(state: &State, device_id: &str, source: &Path) -> Result<
                     "transferId": transfer_id,
                     "name": name,
                     "size": metadata.len(),
-                    "sha256": digest,
                 }),
             ),
         )
@@ -236,6 +244,7 @@ pub async fn send_file(state: &State, device_id: &str, source: &Path) -> Result<
     let mut result = state.begin_outgoing_result(device_id.to_string(), transfer_id.clone());
     let transfer_result = async {
         let mut file = File::open(source).await.map_err(|e| e.to_string())?;
+        let mut hasher = Sha256::new();
         let mut offset = 0u64;
         loop {
             // The phone answers `reject`/`cancel` by resolving the result channel; stop sending
@@ -247,18 +256,11 @@ pub async fn send_file(state: &State, device_id: &str, source: &Path) -> Result<
             if count == 0 {
                 break;
             }
-            let encoded = STANDARD.encode(&buffer[..count]);
+            hasher.update(&buffer[..count]);
             state
                 .send_to_device(
                     device_id,
-                    Packet::new(
-                        "orbit.file.chunk",
-                        serde_json::json!({
-                            "transferId": transfer_id,
-                            "offset": offset,
-                            "data": encoded,
-                        }),
-                    ),
+                    Packet::data(&transfer_id, offset, buffer[..count].to_vec()),
                 )
                 .await?;
             offset += count as u64;
@@ -270,6 +272,7 @@ pub async fn send_file(state: &State, device_id: &str, source: &Path) -> Result<
                     "orbit.file.complete",
                     serde_json::json!({
                         "transferId": transfer_id,
+                        "sha256": format!("{:x}", hasher.finalize()),
                     }),
                 ),
             )
@@ -469,7 +472,7 @@ mod tests {
             .write_chunk(0, &STANDARD.encode(bytes))
             .await
             .unwrap();
-        let destination = transfer.finish().await.unwrap();
+        let destination = transfer.finish(None).await.unwrap();
         assert_eq!(destination.file_name().unwrap(), "safe.txt");
         assert_eq!(tokio::fs::read(&destination).await.unwrap(), bytes);
         tokio::fs::remove_dir_all(&directory).await.unwrap();
@@ -495,8 +498,40 @@ mod tests {
             .write_chunk(0, &STANDARD.encode(bytes))
             .await
             .unwrap();
-        assert!(transfer.finish().await.is_err());
+        assert!(transfer.finish(None).await.is_err());
         assert!(std::fs::read_dir(&directory).unwrap().next().is_none());
+        tokio::fs::remove_dir_all(&directory).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn incoming_transfer_uses_the_digest_sent_with_complete() {
+        let directory =
+            std::env::temp_dir().join(format!("orbit-transfer-late-{}", std::process::id()));
+        let _ = tokio::fs::remove_dir_all(&directory).await;
+        tokio::fs::create_dir_all(&directory).await.unwrap();
+        let bytes = b"digest arrives with complete";
+        let digest = format!("{:x}", Sha256::digest(bytes));
+
+        let mut good =
+            IncomingTransfer::create_in(&directory, "late-1", "ok.bin", bytes.len() as u64, "")
+                .await
+                .unwrap();
+        good.write_bytes(0, bytes).await.unwrap();
+        assert!(good.finish(Some(&digest)).await.is_ok());
+
+        let mut wrong =
+            IncomingTransfer::create_in(&directory, "late-2", "no.bin", bytes.len() as u64, "")
+                .await
+                .unwrap();
+        wrong.write_bytes(0, bytes).await.unwrap();
+        assert!(wrong.finish(Some(&"0".repeat(64))).await.is_err());
+
+        let mut missing =
+            IncomingTransfer::create_in(&directory, "late-3", "none.bin", bytes.len() as u64, "")
+                .await
+                .unwrap();
+        missing.write_bytes(0, bytes).await.unwrap();
+        assert!(missing.finish(None).await.is_err());
         tokio::fs::remove_dir_all(&directory).await.unwrap();
     }
 }

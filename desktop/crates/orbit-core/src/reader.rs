@@ -1,4 +1,4 @@
-use crate::packet::{Error, Packet};
+use crate::packet::{Error, Packet, DATA_PACKET, MAX_PAYLOAD_SIZE};
 
 pub const MAX_PACKET_SIZE: usize = 256 * 1024;
 
@@ -9,6 +9,8 @@ pub struct PacketReader {
     /// Bytes at the start of `buf` already known to contain no newline, so that a packet that
     /// arrives in many small reads is scanned once instead of once per read.
     scanned: usize,
+    /// A data packet whose header was read and whose raw payload is still arriving.
+    pending: Option<(Packet, usize)>,
 }
 
 impl PacketReader {
@@ -24,6 +26,15 @@ impl PacketReader {
     /// After an error the offending line is discarded and reading can continue,
     /// except for `TooLarge`, after which the connection should be dropped.
     pub fn next_packet(&mut self) -> Result<Option<Packet>, Error> {
+        if let Some((_, size)) = &self.pending {
+            if self.buf.len() < *size {
+                return Ok(None);
+            }
+            let (mut packet, size) = self.pending.take().expect("pending checked above");
+            packet.payload = self.buf.drain(..size).collect();
+            self.scanned = 0;
+            return Ok(Some(packet));
+        }
         loop {
             let found = self.buf[self.scanned..]
                 .iter()
@@ -45,7 +56,16 @@ impl PacketReader {
             if line.iter().all(u8::is_ascii_whitespace) {
                 continue;
             }
-            return Ok(Some(serde_json::from_slice(line)?));
+            let packet: Packet = serde_json::from_slice(line)?;
+            if packet.kind == DATA_PACKET {
+                let size = packet.body["size"].as_u64().unwrap_or(0) as usize;
+                if size == 0 || size > MAX_PAYLOAD_SIZE {
+                    return Err(Error::TooLarge);
+                }
+                self.pending = Some((packet, size));
+                return self.next_packet();
+            }
+            return Ok(Some(packet));
         }
     }
 }

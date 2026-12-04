@@ -6,6 +6,11 @@ use serde_json::Value;
 
 pub const PROTOCOL_VERSION: u32 = 1;
 
+/// Packet type whose JSON line is followed by `body.size` raw bytes (file data, no base64).
+pub const DATA_PACKET: &str = "orbit.file.data";
+/// Largest raw payload accepted after a data packet header.
+pub const MAX_PAYLOAD_SIZE: usize = 1024 * 1024;
+
 #[derive(Debug)]
 pub enum Error {
     Json(serde_json::Error),
@@ -43,6 +48,9 @@ pub struct Packet {
     pub kind: String,
     #[serde(default)]
     pub body: Value,
+    /// Raw bytes that follow the JSON line of a [`DATA_PACKET`]; never serialized as JSON.
+    #[serde(skip)]
+    pub payload: Vec<u8>,
 }
 
 impl Packet {
@@ -55,13 +63,29 @@ impl Packet {
             id,
             kind: kind.into(),
             body,
+            payload: Vec::new(),
         }
+    }
+
+    /// A file data packet: a JSON header line followed by `data` as raw bytes.
+    pub fn data(transfer_id: &str, offset: u64, data: Vec<u8>) -> Self {
+        let mut packet = Packet::new(
+            DATA_PACKET,
+            serde_json::json!({
+                "transferId": transfer_id,
+                "offset": offset,
+                "size": data.len(),
+            }),
+        );
+        packet.payload = data;
+        packet
     }
 
     /// Serializes the packet as one JSON line terminated by `\n`.
     pub fn encode(&self) -> Result<Vec<u8>, Error> {
         let mut out = serde_json::to_vec(self)?;
         out.push(b'\n');
+        out.extend_from_slice(&self.payload);
         Ok(out)
     }
 }

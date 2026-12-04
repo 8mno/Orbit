@@ -22,6 +22,7 @@ import app.orbit.android.core.Pairing
 import app.orbit.android.remote.OrbitRemoteControlService
 import java.io.File
 import java.io.IOException
+import java.io.InputStream
 import java.io.OutputStream
 import java.security.MessageDigest
 import java.util.UUID
@@ -72,21 +73,24 @@ data class RemoteDeviceStatus(
     val storageFreeBytes: Long?,
     val updatedAt: Long,
 )
-private data class OutgoingFile(val transferId: String, val uri: Uri, val name: String, val size: Long, val sha256: String)
+private data class OutgoingFile(val transferId: String, val uri: Uri, val name: String, val size: Long)
 private data class ReceivingFile(
     val offer: IncomingFileOffer,
     val uri: Uri,
     val output: OutputStream,
     val digest: MessageDigest = MessageDigest.getInstance("SHA-256"),
     var received: Long = 0,
+    val startedAt: Long = System.currentTimeMillis(),
+    var lastStatusAt: Long = 0,
 )
 private const val MAX_TRANSFER_SIZE = 2L * 1024 * 1024 * 1024
 private const val FILE_CHUNK_SIZE = 128 * 1024
+private const val STATUS_INTERVAL_MS = 500L
+private val SHA256_PATTERN = Regex("[0-9a-fA-F]{64}")
 private const val MAX_CLIPBOARD_BYTES = 128 * 1024
 private const val KEEPALIVE_INTERVAL_MS = 20_000L
 private const val REPLY_TIMEOUT_MS = 40_000L
 private const val STATUS_EVERY_N_KEEPALIVES = 3
-private const val PROGRESS_EVERY_N_CHUNKS = 8
 
 private sealed interface Command {
     data object RequestPairing : Command
@@ -302,20 +306,43 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
         }
         name = name.substringAfterLast('/').substringAfterLast('\\').filterNot { it.isISOControl() }.take(128)
         if (name.isBlank()) throw IOException("Invalid filename")
-        val digest = MessageDigest.getInstance("SHA-256")
-        var size = 0L
-        resolver.openInputStream(uri)?.use { input ->
-            val buffer = ByteArray(FILE_CHUNK_SIZE)
-            while (true) {
-                val count = input.read(buffer)
-                if (count < 0) break
-                size += count
-                if (size > MAX_TRANSFER_SIZE) throw IOException("File exceeds the 2 GiB transfer limit")
-                digest.update(buffer, 0, count)
-            }
-        } ?: throw IOException("Cannot open selected file")
-        val hash = digest.digest().joinToString("") { "%02x".format(it) }
-        OutgoingFile(UUID.randomUUID().toString(), uri, name, size, hash)
+        var size = -1L
+        resolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst() && !cursor.isNull(0)) size = cursor.getLong(0)
+        }
+        if (size < 0) {
+            // The provider did not report a size; count the bytes once.
+            size = 0
+            resolver.openInputStream(uri)?.use { input ->
+                val buffer = ByteArray(FILE_CHUNK_SIZE)
+                while (true) {
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    size += count
+                    if (size > MAX_TRANSFER_SIZE) throw IOException("File exceeds the 2 GiB transfer limit")
+                }
+            } ?: throw IOException("Cannot open selected file")
+        }
+        if (size > MAX_TRANSFER_SIZE) throw IOException("File exceeds the 2 GiB transfer limit")
+        OutgoingFile(UUID.randomUUID().toString(), uri, name, size)
+    }
+
+    /** Reads until [buffer] is full or the stream ends, so every data frame except the last is full size. */
+    private fun readFully(input: InputStream, buffer: ByteArray): Int {
+        var total = 0
+        while (total < buffer.size) {
+            val n = input.read(buffer, total, buffer.size - total)
+            if (n < 0) break
+            total += n
+        }
+        return total
+    }
+
+    private fun transferProgress(verb: String, name: String, done: Long, total: Long, startedAt: Long): String {
+        val seconds = maxOf((System.currentTimeMillis() - startedAt) / 1000.0, 0.001)
+        val speed = done / seconds
+        val remaining = if (speed > 0) ((total - done) / speed).toLong() else 0L
+        return "$verb $name… ${done * 100 / total}% · ${"%.1f".format(speed / 1_000_000)} MB/s · ${remaining}s left"
     }
 
     private suspend fun handle(identity: Identity, session: OrbitSession, queue: Channel<Command>) {
@@ -515,7 +542,7 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
                                     if (offer.transferId.isBlank() || offer.transferId.length > 64 ||
                                         offer.name.isBlank() || offer.name.length > 128 ||
                                         offer.size !in 0..MAX_TRANSFER_SIZE ||
-                                        !offer.sha256.matches(Regex("[0-9a-fA-F]{64}"))) {
+                                        (offer.sha256.isNotEmpty() && !offer.sha256.matches(SHA256_PATTERN))) {
                                         send(Packet.create("orbit.file.reject", JSONObject()
                                             .put("transferId", offer.transferId)
                                             .put("reason", "Invalid file offer")))
@@ -524,7 +551,7 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
                                     }
                                 }
                             }
-                            "orbit.file.chunk" -> {
+                            "orbit.file.chunk", "orbit.file.data" -> {
                                 val active = receivingFile
                                 val transferId = packet.body.optString("transferId")
                                 val offset = packet.body.optLong("offset", -1)
@@ -534,7 +561,8 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
                                         .put("reason", "Unexpected file chunk")))
                                 } else {
                                     try {
-                                        val bytes = Base64.decode(packet.body.optString("data"), Base64.NO_WRAP)
+                                        val bytes = packet.payload
+                                            ?: Base64.decode(packet.body.optString("data"), Base64.NO_WRAP)
                                         if (bytes.isEmpty() || bytes.size > FILE_CHUNK_SIZE ||
                                             active.received + bytes.size > active.offer.size) {
                                             throw IOException("Invalid file chunk size")
@@ -542,12 +570,14 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
                                         active.output.write(bytes)
                                         active.digest.update(bytes)
                                         active.received += bytes.size
+                                        val now = System.currentTimeMillis()
                                         if (active.offer.size > 0 &&
-                                            (active.received == active.offer.size ||
-                                                (active.received / FILE_CHUNK_SIZE) % PROGRESS_EVERY_N_CHUNKS == 0L)
+                                            (active.received == active.offer.size || now - active.lastStatusAt >= STATUS_INTERVAL_MS)
                                         ) {
-                                            mutableTransferStatus.value =
-                                                "Receiving ${active.offer.name}… ${active.received * 100 / active.offer.size}%"
+                                            active.lastStatusAt = now
+                                            mutableTransferStatus.value = transferProgress(
+                                                "Receiving", active.offer.name, active.received, active.offer.size, active.startedAt,
+                                            )
                                         }
                                     } catch (e: Exception) {
                                         runCatching { active.output.close() }
@@ -567,8 +597,11 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
                                 if (active != null && active.offer.transferId == transferId) {
                                     val actualHash = active.digest.digest().joinToString("") { "%02x".format(it) }
                                     val closeOk = runCatching { active.output.close() }.isSuccess
+                                    val expectedHash = active.offer.sha256.ifEmpty {
+                                        packet.body.optString("sha256").takeIf { it.matches(SHA256_PATTERN) } ?: ""
+                                    }
                                     val ok = active.received == active.offer.size &&
-                                        actualHash.equals(active.offer.sha256, true) && closeOk
+                                        expectedHash.isNotEmpty() && actualHash.equals(expectedHash, true) && closeOk
                                     if (!ok) discardPartialFile(active.uri)
                                     receivingFile = null
                                     mutableTransferStatus.value =
@@ -585,30 +618,31 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
                                 if (outgoing != null && outgoing.transferId == packet.body.optString("transferId")) {
                                     scope.launch(Dispatchers.IO) {
                                         try {
+                                            val digest = MessageDigest.getInstance("SHA-256")
+                                            val startedAt = System.currentTimeMillis()
+                                            var lastStatusAt = 0L
                                             appContext.contentResolver.openInputStream(outgoing.uri)?.use { input ->
                                                 val buffer = ByteArray(FILE_CHUNK_SIZE)
                                                 var offset = 0L
-                                                var chunks = 0
                                                 while (true) {
-                                                    val count = input.read(buffer)
-                                                    if (count < 0) break
+                                                    val count = readFully(input, buffer)
+                                                    if (count <= 0) break
                                                     if (offset + count > outgoing.size) throw IOException("Selected file changed during transfer")
-                                                    val data = Base64.encodeToString(buffer, 0, count, Base64.NO_WRAP)
-                                                    session.send(Packet.create("orbit.file.chunk", JSONObject()
-                                                        .put("transferId", outgoing.transferId)
-                                                        .put("offset", offset)
-                                                        .put("data", data)))
+                                                    digest.update(buffer, 0, count)
+                                                    session.send(Packet.data(outgoing.transferId, offset, buffer, count))
                                                     offset += count
-                                                    chunks += 1
-                                                    if (outgoing.size > 0 && chunks % PROGRESS_EVERY_N_CHUNKS == 0) {
+                                                    val now = System.currentTimeMillis()
+                                                    if (outgoing.size > 0 && now - lastStatusAt >= STATUS_INTERVAL_MS) {
+                                                        lastStatusAt = now
                                                         mutableTransferStatus.value =
-                                                            "Sending ${outgoing.name}… ${offset * 100 / outgoing.size}%"
+                                                            transferProgress("Sending", outgoing.name, offset, outgoing.size, startedAt)
                                                     }
                                                 }
                                                 if (offset != outgoing.size) throw IOException("Selected file changed during transfer")
                                             } ?: throw IOException("Cannot open selected file")
                                             session.send(Packet.create("orbit.file.complete", JSONObject()
-                                                .put("transferId", outgoing.transferId)))
+                                                .put("transferId", outgoing.transferId)
+                                                .put("sha256", digest.digest().joinToString("") { "%02x".format(it) })))
                                             mutableTransferStatus.value = "Waiting for the desktop to verify ${outgoing.name}…"
                                         } catch (e: Exception) {
                                             runCatching { session.send(Packet.create("orbit.file.cancel", JSONObject()
@@ -715,8 +749,7 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
                                 send(Packet.create("orbit.file.offer", JSONObject()
                                     .put("transferId", outgoing.transferId)
                                     .put("name", outgoing.name)
-                                    .put("size", outgoing.size)
-                                    .put("sha256", outgoing.sha256)))
+                                    .put("size", outgoing.size)))
                                 mutableTransferStatus.value = "Waiting for the desktop to accept ${outgoing.name}…"
                             }
                         }
