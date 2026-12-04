@@ -81,4 +81,59 @@ class PacketTest {
         assertNotNull(packet)
         assertTrue(packet!!.body.length() == 0)
     }
+
+    @Test
+    fun largePacketArrivingInSmallReadsIsParsedOnceComplete() {
+        val packet = Packet.create("orbit.file.chunk", JSONObject().put("data", "x".repeat(200_000)))
+        val encoded = packet.encode()
+        val reader = PacketReader()
+        var parsed: Packet? = null
+        var offset = 0
+        while (offset < encoded.size) {
+            val end = minOf(offset + 97, encoded.size)
+            reader.push(encoded.copyOfRange(offset, end))
+            reader.next()?.let { parsed = it }
+            offset = end
+        }
+        assertNotNull(parsed)
+        assertEquals(200_000, parsed!!.body.getString("data").length)
+        assertNull(reader.next())
+    }
+
+    @Test
+    fun readerKeepsScanningCorrectlyAfterAPartialLine() {
+        val first = ping(1).encode()
+        val second = ping(2).encode()
+        val reader = PacketReader()
+        reader.push(first.copyOfRange(0, first.size - 1))
+        assertNull(reader.next())
+        reader.push(first.copyOfRange(first.size - 1, first.size) + second)
+        assertEquals(1, reader.next()!!.body.getInt("n"))
+        assertEquals(2, reader.next()!!.body.getInt("n"))
+        assertNull(reader.next())
+    }
+
+    @Test
+    fun dataPacketCarriesRawBytesSplitAcrossReads() {
+        val bytes = ByteArray(5000) { (it % 256).toByte() }
+        val wire = Packet.data("t1", 0, bytes).encode() + Packet.create("orbit.ping").encode()
+        val reader = PacketReader()
+        val seen = mutableListOf<Packet>()
+        for (start in wire.indices step 7) {
+            val end = minOf(start + 7, wire.size)
+            reader.push(wire.copyOfRange(start, end))
+            while (true) seen.add(reader.next() ?: break)
+        }
+        assertEquals(2, seen.size)
+        assertEquals(DATA_PACKET, seen[0].type)
+        assertTrue(bytes.contentEquals(seen[0].payload))
+        assertEquals("orbit.ping", seen[1].type)
+    }
+
+    @Test
+    fun dataPacketWithOversizedPayloadIsRejected() {
+        val reader = PacketReader()
+        reader.push("{\"id\":1,\"type\":\"orbit.file.data\",\"body\":{\"size\":99999999}}\n".toByteArray())
+        assertThrows(PacketException::class.java) { reader.next() }
+    }
 }

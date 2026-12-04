@@ -155,3 +155,36 @@ Merged into `main` in PR #9:
 - The AccessibilityService does not capture, inspect, or transmit screen contents. Remote actions require the existing paired TLS session.
 
 Remote control remains subject to physical-device acceptance on the owner's Linux Mint X11 desktop and Android 15 phone. In particular, verify X11 availability, pointer scaling, touchpad behavior, accessibility settings, and disable/re-enable behavior after daemon restart.
+
+## Review fixes (Claude, 2026-12-03, branch `claude/review-fixes`)
+CI was already green on `main`, so these are runtime/logic bugs found by reading the code. Nothing here has been run on real devices.
+
+Fixed:
+- `orbitctl notify "a b" "c"` split the title at its first space (control socket now tab-separates title and message).
+- `orbitctl send-file` with a relative path resolved it against the daemon's directory (now canonicalized by orbitctl).
+- Desktop kept pushing a whole file after the phone rejected/cancelled it.
+- Unpairing a device did not end its live session; silent half-open sessions were never closed (paired sessions now time out after 90 s of silence; Android sends a heartbeat every 20 s and drops a connection whose replies stop).
+- File names were truncated by characters, so long Arabic names exceeded the 255-byte filesystem limit (now limited by bytes and characters, extension kept).
+- xclip/xdotool/notify-send ran without DISPLAY under the systemd user service (fallback added, timeouts, `--` before notification text).
+- mDNS never started if the daemon launched before the network was up, and went stale when the LAN address changed (now refreshed every 15 s).
+- Packet framing rescanned the whole buffer on every 4 KB read (both desktop and Android); now single pass with 32 KiB reads.
+- Android: the 60 s status coroutine could crash the app on a dead socket; a file that could not be opened put the whole link into `Failed`; touchpad movement exceeded the desktop's 30 events/s limit and most of it was dropped (now coalesced to 40 ms); no feedback for file transfers (progress/success/failure now shown); no notification-permission prompt; repeated/group-summary notifications were forwarded.
+- Package: Orbit now has an app-menu launcher (`/usr/share/applications/orbit.desktop`).
+
+Added: pairing-request desktop notification, `connected` in the status reply, GTK window shows online state, phone battery/OS, Send file, Send clipboard, remote-input toggle and an unpair confirmation; Android battery-optimization shortcut.
+
+Not done / open:
+- `desktop/Cargo.lock` is not committed (CI uploads it as an artifact); commit one for reproducible builds.
+- Android does not re-discover the desktop if its IP changes while reconnecting.
+- GTK window changes were only syntax-checked, not run.
+- Everything still needs the device checks in `docs/DEVICE_ACCEPTANCE.md`.
+
+## Auto-discovery, setup and AppImage (Claude, 2026-12-04)
+
+- The desktop advertises `_orbit._tcp` with TXT `id` = its device id. The phone (`DesktopDiscovery.find`, `LinkController.run/autoConnect`) re-finds a trusted desktop by that id after an IP change and connects automatically at launch.
+- Android: setup checklist in `ConnectScreen` (`ui/SetupChecks.kt`) and an editable phone name (`LinkController.setDeviceName`).
+- `packaging/orbit-doctor` reports missing packages (exit 0/1/2; `--packages`, `--required`). Used by `orbitctl doctor`, the GTK "Missing on this computer" card and the AppImage launcher.
+- AppImage: `scripts/build-appimage.sh`, `packaging/AppRun`, CI artifact `orbit-desktop-appimage` (`Orbit-x86_64.AppImage`). Running it needs `libfuse2`. `AppRun --install-autostart` starts the daemon at login.
+- The GTK window no longer autostarts at login; the systemd user service still starts `orbitd`.
+- `desktop/Cargo.lock` is committed; CI uses `--locked`. rustls deprecation of `ring::default_provider` is allowed with `#[allow(deprecated)]`.
+- Not verified on real devices: auto-discovery, setup checklist, GTK card, AppImage launch. See `docs/DEVICE_ACCEPTANCE.md`.

@@ -30,8 +30,27 @@ android {
         applicationId = "app.orbit.android"
         minSdk = 29
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        // CI passes -PbuildNumber=<release run number>; update checks compare this number.
+        val buildNumber = (project.findProperty("buildNumber") as String?)?.toIntOrNull() ?: 1
+        versionCode = buildNumber
+        versionName = "0.1.$buildNumber"
+    }
+
+    // A fixed signing key is what lets Android install an update over the installed app.
+    // CI supplies it through these variables; without them the normal debug key is used.
+    val updateKeystore = System.getenv("ORBIT_KEYSTORE_PATH")
+    if (!updateKeystore.isNullOrBlank()) {
+        signingConfigs {
+            create("orbit") {
+                storeFile = file(updateKeystore)
+                storePassword = System.getenv("ORBIT_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("ORBIT_KEY_ALIAS")
+                keyPassword = System.getenv("ORBIT_KEY_PASSWORD")
+            }
+        }
+        buildTypes {
+            getByName("debug") { signingConfig = signingConfigs.getByName("orbit") }
+        }
     }
 
     buildFeatures {

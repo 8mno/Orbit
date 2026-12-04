@@ -22,7 +22,18 @@ pub async fn handle_control(state: Arc<State>, mut stream: UnixStream) -> Result
         match (parts.next(), parts.next()) {
             (Some(device_id), Some(path)) if !device_id.is_empty() && !path.is_empty() => {
                 match send_file(&state, device_id, Path::new(path)).await {
-                    Ok(()) => ok(),
+                    Ok(()) => {
+                        let name = Path::new(path)
+                            .file_name()
+                            .and_then(|v| v.to_str())
+                            .unwrap_or("file")
+                            .to_string();
+                        tokio::spawn(crate::notification::notify_local(
+                            "File sent".to_string(),
+                            format!("{name} reached your phone"),
+                        ));
+                        ok()
+                    }
                     Err(message) => error(&message),
                 }
             }
@@ -110,7 +121,8 @@ pub async fn handle_control(state: Arc<State>, mut stream: UnixStream) -> Result
             error("invalid remote command")
         }
     } else if let Some(arguments) = command.strip_prefix("notify ") {
-        let mut parts = arguments.splitn(3, ' ');
+        // Tab-separated so that the title may contain spaces.
+        let mut parts = arguments.splitn(3, '\t');
         let device_id = parts.next().unwrap_or("");
         let title = parts.next().unwrap_or("");
         let text = parts.next().unwrap_or("");

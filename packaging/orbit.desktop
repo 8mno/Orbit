@@ -7,4 +7,3 @@ TryExec=orbit-ui
 Icon=orbit
 Terminal=false
 Categories=Network;Utility;
-X-GNOME-Autostart-enabled=true

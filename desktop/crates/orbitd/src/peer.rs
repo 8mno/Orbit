@@ -9,7 +9,7 @@ use serde_json::json;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::sync::mpsc;
-use tokio::time::timeout;
+use tokio::time::{interval, timeout, MissedTickBehavior};
 use tokio_rustls::TlsAcceptor;
 
 use crate::clipboard::{write_text, MAX_CLIPBOARD_BYTES};
@@ -21,6 +21,11 @@ pub type BoxError = Box<dyn Error + Send + Sync>;
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 const UNPAIRED_IDLE_TIMEOUT: Duration = Duration::from_secs(30);
 const PAIRING_TIMEOUT: Duration = Duration::from_secs(60);
+/// A paired phone sends a heartbeat every 20 seconds and a status report every minute; a longer
+/// silence means the connection is half-open (for example the phone left the Wi-Fi network).
+const TRUSTED_IDLE_TIMEOUT: Duration = Duration::from_secs(90);
+const HOUSEKEEPING_INTERVAL: Duration = Duration::from_secs(5);
+const READ_BUFFER_SIZE: usize = 32 * 1024;
 
 /// Serves one incoming connection: TLS handshake, identity exchange, pairing, then paired traffic.
 pub async fn handle_peer(
@@ -50,6 +55,10 @@ where
     };
     if trusted {
         state.register_connection(device_id.clone(), outbound_tx.clone());
+        tokio::spawn(crate::notification::notify_local(
+            "Orbit connected".to_string(),
+            format!("Linked to {}", paired_name(state, &device_id)),
+        ));
     }
 
     let identity = Packet::new(
@@ -69,7 +78,10 @@ where
     let mut reader = PacketReader::new();
     let mut transfers: HashMap<String, IncomingTransfer> = HashMap::new();
     let mut remote_event_times: VecDeque<Instant> = VecDeque::new();
-    let mut buf = [0u8; 4096];
+    let mut buf = vec![0u8; READ_BUFFER_SIZE];
+    let mut last_activity = Instant::now();
+    let mut housekeeping = interval(HOUSEKEEPING_INTERVAL);
+    housekeeping.set_missed_tick_behavior(MissedTickBehavior::Delay);
     loop {
         let n = if trusted {
             tokio::select! {
@@ -80,16 +92,26 @@ where
                     }
                     continue;
                 }
+                _ = housekeeping.tick() => {
+                    // `orbitctl unpair` removes the device from the trust store; end its session.
+                    if !state.is_trusted(fingerprint) {
+                        return Ok(());
+                    }
+                    if last_activity.elapsed() > TRUSTED_IDLE_TIMEOUT {
+                        return Err("the device stopped responding".into());
+                    }
+                    continue;
+                }
             }
         } else {
             timeout(UNPAIRED_IDLE_TIMEOUT, stream.read(&mut buf)).await??
         };
         if n == 0 {
-            for (_, transfer) in transfers.drain() {
-                transfer.cancel().await;
-            }
+            // Interrupted transfers keep their partial file so the sender can resume them.
+            transfers.clear();
             return Ok(());
         }
+        last_activity = Instant::now();
         reader.push(&buf[..n]);
         while let Some(packet) = reader.next_packet()? {
             match packet.kind.as_str() {
@@ -177,14 +199,17 @@ where
                         {
                             remote_event_times.pop_front();
                         }
-                        if remote_event_times.len() >= 30 {
+                        if remote_event_times.len() >= 120 {
                             Packet::new(
                                 "orbit.remote.result",
                                 json!({ "ok": false, "reason": "Remote input rate limit exceeded" }),
                             )
                         } else {
                             remote_event_times.push_back(now);
+                            let is_move = packet.body["action"].as_str() == Some("move");
                             match crate::remote_input::execute(&packet.body).await {
+                                // Pointer moves are fire-and-forget: a reply per move only adds traffic.
+                                Ok(()) if is_move => continue,
                                 Ok(()) => Packet::new("orbit.remote.result", json!({ "ok": true })),
                                 Err(error) => Packet::new(
                                     "orbit.remote.result",
@@ -200,13 +225,15 @@ where
                     let name = packet.body["name"].as_str().unwrap_or("");
                     let size = packet.body["size"].as_u64().unwrap_or(MAX_FILE_SIZE + 1);
                     let sha256 = packet.body["sha256"].as_str().unwrap_or("");
+                    let file_key = packet.body["fileKey"].as_str().unwrap_or("");
                     let response = if transfers.len() >= 2 {
                         Err("too many active file transfers".to_string())
                     } else {
-                        IncomingTransfer::create(transfer_id, name, size, sha256).await
+                        IncomingTransfer::create(transfer_id, name, size, sha256, file_key).await
                     };
                     match response {
                         Ok(transfer) => {
+                            let resume_from = transfer.received();
                             transfers.insert(transfer_id.to_string(), transfer);
                             send(
                                 stream,
@@ -214,6 +241,7 @@ where
                                     "orbit.file.accept",
                                     json!({
                                         "transferId": transfer_id,
+                                        "resumeFrom": resume_from,
                                     }),
                                 ),
                             )
@@ -234,12 +262,11 @@ where
                         }
                     }
                 }
-                "orbit.file.chunk" if trusted => {
+                "orbit.file.data" if trusted => {
                     let transfer_id = packet.body["transferId"].as_str().unwrap_or("");
                     let offset = packet.body["offset"].as_u64().unwrap_or(u64::MAX);
-                    let data = packet.body["data"].as_str().unwrap_or("");
                     let result = match transfers.get_mut(transfer_id) {
-                        Some(transfer) => transfer.write_chunk(offset, data).await,
+                        Some(transfer) => transfer.write_bytes(offset, &packet.payload).await,
                         None => Err("unknown file transfer".to_string()),
                     };
                     if let Err(error) = result {
@@ -261,8 +288,9 @@ where
                 }
                 "orbit.file.complete" if trusted => {
                     let transfer_id = packet.body["transferId"].as_str().unwrap_or("");
+                    let claimed = packet.body["sha256"].as_str();
                     let result = match transfers.remove(transfer_id) {
-                        Some(transfer) => transfer.finish().await,
+                        Some(transfer) => transfer.finish(claimed).await,
                         None => Err("unknown file transfer".to_string()),
                     };
                     match result {
@@ -272,6 +300,13 @@ where
                                 device_id,
                                 path.display()
                             );
+                            tokio::spawn(crate::notification::notify_local(
+                                "File received".to_string(),
+                                format!(
+                                    "{} saved in Downloads/Orbit",
+                                    path.file_name().and_then(|v| v.to_str()).unwrap_or("file")
+                                ),
+                            ));
                             send(stream, &Packet::new("orbit.file.result", json!({
                                 "transferId": transfer_id,
                                 "ok": true,
@@ -303,11 +338,12 @@ where
                 }
                 "orbit.file.accept" if trusted => {
                     let transfer_id = packet.body["transferId"].as_str().unwrap_or("");
-                    state.resolve_outgoing_transfer(transfer_id, true);
+                    let resume_from = packet.body["resumeFrom"].as_u64().unwrap_or(0);
+                    state.resolve_outgoing_transfer(transfer_id, Some(resume_from));
                 }
                 "orbit.file.reject" if trusted => {
                     let transfer_id = packet.body["transferId"].as_str().unwrap_or("");
-                    state.resolve_outgoing_transfer(transfer_id, false);
+                    state.resolve_outgoing_transfer(transfer_id, None);
                     state.resolve_outgoing_result(transfer_id, false);
                 }
                 "orbit.file.result" if trusted => {
@@ -330,6 +366,16 @@ where
     send(stream, &packet).await
 }
 
+fn paired_name(state: &State, device_id: &str) -> String {
+    state
+        .status()
+        .paired
+        .iter()
+        .find(|device| device.device_id == device_id)
+        .map(|device| device.name.clone())
+        .unwrap_or_else(|| "your phone".to_string())
+}
+
 struct ConnectionGuard {
     state: Arc<State>,
     device_id: String,
@@ -343,6 +389,15 @@ impl Drop for ConnectionGuard {
             .unregister_connection(&self.device_id, &self.sender)
         {
             self.state.cancel_transfers_for_device(&self.device_id);
+            if self.state.is_trusted_device(&self.device_id) {
+                tokio::spawn(crate::notification::notify_local(
+                    "Orbit disconnected".to_string(),
+                    format!(
+                        "{} is no longer connected",
+                        paired_name(&self.state, &self.device_id)
+                    ),
+                ));
+            }
         }
     }
 }
@@ -374,12 +429,16 @@ where
     };
     let _guard = PendingGuard(state.clone());
     eprintln!("orbitd: pairing requested by {name}, code {code}; run `orbitctl accept` or `orbitctl reject`");
+    tokio::spawn(crate::notification::notify_local(
+        "Orbit pairing request".to_string(),
+        format!("{name} wants to pair. Code {code}. Open Orbit to accept or reject."),
+    ));
 
     let deadline = tokio::time::sleep(PAIRING_TIMEOUT);
     tokio::pin!(deadline);
     let mut desktop: Option<bool> = None;
     let mut phone: Option<bool> = None;
-    let mut buf = [0u8; 4096];
+    let mut buf = vec![0u8; READ_BUFFER_SIZE];
 
     loop {
         match (desktop, phone) {

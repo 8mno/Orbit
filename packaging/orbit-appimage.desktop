@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Orbit
+Comment=Connect your Android phone and Linux desktop
+Exec=AppRun
+Icon=orbit
+Terminal=false
+Categories=Network;Utility;

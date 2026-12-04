@@ -14,6 +14,9 @@ struct Pending {
     decision: Option<oneshot::Sender<bool>>,
 }
 
+/// Device that owns an outgoing transfer, and where the answer to its offer is delivered.
+type PendingApproval = (String, oneshot::Sender<Option<u64>>);
+
 /// Another pairing request is already waiting for the user.
 #[derive(Debug)]
 pub struct Busy;
@@ -26,7 +29,7 @@ pub struct State {
     trust: Mutex<TrustStore>,
     pending: Mutex<Option<Pending>>,
     connections: Mutex<HashMap<String, mpsc::Sender<Packet>>>,
-    outgoing_transfers: Mutex<HashMap<String, (String, oneshot::Sender<bool>)>>,
+    outgoing_transfers: Mutex<HashMap<String, PendingApproval>>,
     outgoing_results: Mutex<HashMap<String, (String, oneshot::Sender<bool>)>>,
     device_status: Mutex<HashMap<String, DeviceStatus>>,
     remote_control_enabled: AtomicBool,
@@ -46,6 +49,15 @@ impl State {
             device_status: Mutex::new(HashMap::new()),
             remote_control_enabled: AtomicBool::new(false),
         }
+    }
+
+    pub fn is_trusted_device(&self, device_id: &str) -> bool {
+        self.trust
+            .lock()
+            .unwrap()
+            .devices()
+            .iter()
+            .any(|device| device.device_id == device_id)
     }
 
     pub fn is_trusted(&self, fingerprint: &str) -> bool {
@@ -114,6 +126,8 @@ impl State {
         if removed {
             trust.save()?;
             self.device_status.lock().unwrap().remove(device_id);
+            // Stop routing packets to the device; its session ends at the next trust check.
+            self.connections.lock().unwrap().remove(device_id);
         }
         Ok(removed)
     }
@@ -157,7 +171,7 @@ impl State {
         &self,
         device_id: String,
         transfer_id: String,
-    ) -> oneshot::Receiver<bool> {
+    ) -> oneshot::Receiver<Option<u64>> {
         let (sender, receiver) = oneshot::channel();
         self.outgoing_transfers
             .lock()
@@ -166,7 +180,9 @@ impl State {
         receiver
     }
 
-    pub fn resolve_outgoing_transfer(&self, transfer_id: &str, accepted: bool) {
+    /// `Some(offset)` accepts the transfer and says how many bytes the receiver already has;
+    /// `None` rejects it.
+    pub fn resolve_outgoing_transfer(&self, transfer_id: &str, accepted: Option<u64>) {
         if let Some((_, sender)) = self.outgoing_transfers.lock().unwrap().remove(transfer_id) {
             let _ = sender.send(accepted);
         }
@@ -200,7 +216,7 @@ impl State {
             .collect();
         for id in approval_ids {
             if let Some((_, sender)) = approvals.remove(&id) {
-                let _ = sender.send(false);
+                let _ = sender.send(None);
             }
         }
         drop(approvals);
@@ -250,6 +266,7 @@ impl State {
                 .collect(),
             remote_control_enabled: self.remote_control_enabled(),
             pending: self.pending_info(),
+            connected: self.connections.lock().unwrap().keys().cloned().collect(),
         }
     }
 }

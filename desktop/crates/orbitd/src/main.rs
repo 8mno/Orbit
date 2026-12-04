@@ -1,5 +1,7 @@
 use mdns_sd::{ServiceDaemon, ServiceInfo};
+use std::net::IpAddr;
 use std::sync::Arc;
+use std::time::Duration;
 
 use orbit_core::paths;
 use orbit_net::{tls, Identity, TrustStore};
@@ -50,7 +52,8 @@ async fn run() -> Result<(), BoxError> {
     let acceptor = TlsAcceptor::from(tls::server_config(&identity)?);
 
     let state = Arc::new(State::new(identity, device_name(), port, trust));
-    let mdns = start_mdns(&state);
+    let mut mdns = Mdns::default();
+    let mut mdns_tick = tokio::time::interval(Duration::from_secs(15));
 
     let listener = TcpListener::bind(("0.0.0.0", port)).await?;
     let socket_path = paths::control_socket_path();
@@ -93,57 +96,81 @@ async fn run() -> Result<(), BoxError> {
                     Err(e) => eprintln!("orbitd: control accept failed: {e}"),
                 }
             }
+            _ = mdns_tick.tick() => mdns.refresh(&state),
             _ = tokio::signal::ctrl_c() => break,
             _ = sigterm.recv() => break,
         }
     }
 
     let _ = std::fs::remove_file(&socket_path);
-    if let Some(mdns) = mdns {
-        let _ = mdns.shutdown();
-    }
+    mdns.stop();
     Ok(())
 }
 
-/// Discovery is best-effort: a missing LAN interface or mDNS failure must not prevent
-/// manually configured connections from working.
-fn start_mdns(state: &State) -> Option<ServiceDaemon> {
-    let mdns = match ServiceDaemon::new() {
-        Ok(mdns) => mdns,
-        Err(error) => {
-            eprintln!("orbitd: mDNS unavailable: {error}");
-            return None;
+/// LAN discovery. Best-effort: a missing interface or mDNS failure must not prevent manually
+/// configured connections from working. The service is registered once the machine has a LAN
+/// address (the daemon can start at login before the network is up) and registered again when
+/// that address changes.
+#[derive(Default)]
+struct Mdns {
+    daemon: Option<ServiceDaemon>,
+    address: Option<IpAddr>,
+    failure_reported: bool,
+}
+
+impl Mdns {
+    fn refresh(&mut self, state: &State) {
+        let Ok(address) = local_ip_address::local_ip() else {
+            return;
+        };
+        if self.address == Some(address) {
+            return;
         }
-    };
-    let local_ip = match local_ip_address::local_ip() {
-        Ok(address) => address,
-        Err(error) => {
-            eprintln!("orbitd: cannot determine a LAN address for mDNS: {error}");
-            let _ = mdns.shutdown();
-            return None;
+        self.stop();
+        match register_service(state, address) {
+            Ok(daemon) => {
+                eprintln!("orbitd: advertising on {address}");
+                self.daemon = Some(daemon);
+                self.address = Some(address);
+                self.failure_reported = false;
+            }
+            Err(error) => {
+                if !self.failure_reported {
+                    eprintln!("orbitd: mDNS unavailable: {error}");
+                    self.failure_reported = true;
+                }
+            }
         }
-    };
-    let instance = state.device_name.clone();
-    let host = format!("orbit-{}.local.", &state.identity.device_id()[..8]);
-    let service = match ServiceInfo::new(
-        "_orbit._tcp.local.",
-        &instance,
-        &host,
-        local_ip,
-        state.port,
-        &[("protocol", "1")][..],
-    ) {
-        Ok(service) => service,
-        Err(error) => {
-            eprintln!("orbitd: cannot create mDNS service record: {error}");
-            let _ = mdns.shutdown();
-            return None;
-        }
-    };
-    if let Err(error) = mdns.register(service) {
-        eprintln!("orbitd: cannot register mDNS service: {error}");
-        let _ = mdns.shutdown();
-        return None;
     }
-    Some(mdns)
+
+    fn stop(&mut self) {
+        if let Some(daemon) = self.daemon.take() {
+            let _ = daemon.shutdown();
+        }
+        self.address = None;
+    }
+}
+
+fn register_service(state: &State, address: IpAddr) -> Result<ServiceDaemon, String> {
+    let daemon = ServiceDaemon::new().map_err(|e| e.to_string())?;
+    let device_id = state.identity.device_id();
+    let host = format!("orbit-{}.local.", &device_id[..8]);
+    // The id lets a paired phone find this desktop again after its IP address changes.
+    let service = ServiceInfo::new(
+        "_orbit._tcp.local.",
+        &state.device_name,
+        &host,
+        address,
+        state.port,
+        &[("protocol", "1"), ("id", device_id.as_str())][..],
+    )
+    .map_err(|e| e.to_string());
+    let result = service.and_then(|service| daemon.register(service).map_err(|e| e.to_string()));
+    match result {
+        Ok(()) => Ok(daemon),
+        Err(error) => {
+            let _ = daemon.shutdown();
+            Err(error)
+        }
+    }
 }

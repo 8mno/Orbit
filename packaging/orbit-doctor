@@ -1,0 +1,79 @@
+#!/usr/bin/env bash
+# Checks that this computer has what Orbit needs and says what to install if not.
+#
+#   orbit-doctor              human-readable report
+#   orbit-doctor --packages   apt packages that are missing (space separated, empty if none)
+#   orbit-doctor --required   apt packages missing that stop the Orbit window from opening
+#
+# Exit status: 0 nothing missing, 1 optional features missing, 2 the window cannot open.
+set -u
+
+mode=report
+case "${1:-}" in
+  "") ;;
+  --packages) mode=packages ;;
+  --required) mode=required ;;
+  -h|--help) sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+  *) echo "orbit-doctor: unknown option $1" >&2; exit 64 ;;
+esac
+
+packages=()
+required=()
+
+say() { [[ $mode == report ]] && printf '%s\n' "$1"; return 0; }
+ok() { say "  [ok]       $1"; }
+missing() { # description, apt packages, required (yes/no)
+  say "  [missing]  $1  (sudo apt install $2)"
+  packages+=($2)
+  [[ ${3:-no} == yes ]] && required+=($2)
+  return 0
+}
+
+say "Orbit requirements"
+
+if python3 -c 'import gi; gi.require_version("Gtk", "3.0"); from gi.repository import Gtk' >/dev/null 2>&1; then
+  ok "Orbit window (Python GTK 3)"
+else
+  missing "Orbit window (Python GTK 3)" "python3 python3-gi gir1.2-gtk-3.0" yes
+fi
+
+if command -v xclip >/dev/null 2>&1; then ok "Clipboard sync (xclip)"; else missing "Clipboard sync (xclip)" "xclip"; fi
+if command -v xdotool >/dev/null 2>&1; then ok "Remote input from the phone (xdotool)"; else missing "Remote input from the phone (xdotool)" "xdotool"; fi
+if command -v notify-send >/dev/null 2>&1; then ok "Desktop notifications (notify-send)"; else missing "Desktop notifications (notify-send)" "libnotify-bin"; fi
+
+if [[ ${XDG_SESSION_TYPE:-x11} == wayland ]]; then
+  say "  [warning]  Wayland session: clipboard sync and remote input need an X11 session."
+fi
+if [[ -z $(hostname -I 2>/dev/null | tr -d '[:space:]') ]]; then
+  say "  [warning]  No local network address found. Connect to the same Wi-Fi or network as your phone."
+fi
+if command -v ufw >/dev/null 2>&1; then
+  say "  [info]     If the phone cannot find this computer and you use a firewall:"
+  say "             sudo ufw allow 17160/tcp && sudo ufw allow 5353/udp"
+fi
+config_dir="${ORBIT_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/orbit}"
+say "  [info]     Orbit data folder: $config_dir"
+if command -v orbitctl >/dev/null 2>&1 && status="$(orbitctl status 2>&1)"; then
+  ok "Background service (orbitd) is running"
+  count="$(printf '%s\n' "$status" | grep -cE ' - (connected|offline)$' || true)"
+  say "  [info]     Paired devices known to the service: $count (see: orbitctl status)"
+else
+  say "  [info]     The background service (orbitd) is not running yet."
+fi
+
+unique() { printf '%s\n' "$@" | awk 'NF && !seen[$0]++' | tr '\n' ' ' | sed 's/ $//'; }
+
+case $mode in
+  packages) unique "${packages[@]+"${packages[@]}"}"; echo ;;
+  required) unique "${required[@]+"${required[@]}"}"; echo ;;
+  report)
+    if ((${#packages[@]})); then
+      printf '\nInstall what is missing with:\n  sudo apt install %s\n' "$(unique "${packages[@]}")"
+    else
+      printf '\nEverything Orbit needs is installed.\n'
+    fi ;;
+esac
+
+if ((${#required[@]})); then exit 2; fi
+if ((${#packages[@]})); then exit 1; fi
+exit 0

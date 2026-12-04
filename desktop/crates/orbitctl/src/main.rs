@@ -5,7 +5,7 @@ use std::process::ExitCode;
 use orbit_core::{paths, StatusReply};
 
 const USAGE: &str =
-    "usage: orbitctl status | accept | reject | unpair <device id> | send-file <device id> <path> | send-clipboard <device id> | notify <device-id> <title> <message> | remote-enable | remote-disable | remote <device-id> back|home|tap <x> <y>|swipe <x1> <y1> <x2> <y2> [duration]|text <text>";
+    "usage: orbitctl status | doctor | accept | reject | unpair <device id> | send-file <device id> <path> | send-clipboard <device id> | notify <device-id> <title> <message> | remote-enable | remote-disable | remote <device-id> back|home|tap <x> <y>|swipe <x1> <y1> <x2> <y2> [duration]|text <text>";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -16,24 +16,30 @@ fn main() -> ExitCode {
         .as_slice()
     {
         ["status"] => status(),
+        ["doctor"] => doctor(),
         ["accept"] => command(
             "accept",
             "Pairing accepted on this device. Confirm on the phone too.",
         ),
         ["reject"] => command("reject", "Pairing rejected."),
         ["unpair", id] => command(&format!("unpair {id}"), "Device unpaired."),
-        ["send-file", id, path] => command(
-            &format!("send-file {id} {path}"),
-            "File transfer completed.",
-        ),
+        // The daemon has its own working directory, so it needs an absolute path.
+        ["send-file", id, path] => match std::fs::canonicalize(path) {
+            Ok(full) => command(
+                &format!("send-file {id} {}", full.display()),
+                "File transfer completed.",
+            ),
+            Err(error) => Err(format!("cannot read {path}: {error}")),
+        },
         ["send-clipboard", id] => command(
             &format!("send-clipboard {id}"),
             "Clipboard queued for the paired device.",
         ),
         ["notify", id, title, text @ ..] => {
-            let message = text.join(" ").replace(['\n', '\r'], " ");
+            let title = title.replace(['\n', '\r', '\t'], " ");
+            let message = text.join(" ").replace(['\n', '\r', '\t'], " ");
             command(
-                &format!("notify {id} {title} {message}"),
+                &format!("notify {id}\t{title}\t{message}"),
                 "Notification queued for the paired device.",
             )
         }
@@ -75,6 +81,14 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+fn doctor() -> Result<(), String> {
+    use std::os::unix::process::CommandExt;
+    let error = std::process::Command::new("orbit-doctor").exec();
+    Err(format!(
+        "cannot run orbit-doctor ({error}); it is installed with the Orbit package"
+    ))
 }
 
 fn request(command: &str) -> Result<String, String> {
@@ -143,7 +157,12 @@ fn status() -> Result<(), String> {
     } else {
         println!("Paired:");
         for device in &status.paired {
-            println!("  {} ({})", device.name, device.device_id);
+            let state = if status.connected.contains(&device.device_id) {
+                "connected"
+            } else {
+                "offline"
+            };
+            println!("  {} ({}) - {state}", device.name, device.device_id);
         }
     }
     if let Some(pending) = &status.pending {

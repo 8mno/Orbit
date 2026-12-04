@@ -24,7 +24,7 @@ jobs:
         with:
           workspaces: desktop
       - run: cargo fmt --all --check
-      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
       - run: cargo build --release --workspace
       - name: Check desktop UI syntax
@@ -37,10 +37,29 @@ jobs:
           dpkg-deb --contents "$GITHUB_WORKSPACE"/dist/orbit_*.deb
           dpkg-deb --contents "$GITHUB_WORKSPACE"/dist/orbit_*.deb | grep -q '/usr/bin/orbit-ui'
           dpkg-deb --contents "$GITHUB_WORKSPACE"/dist/orbit_*.deb | grep -q 'orbitd.service'
+          dpkg-deb --contents "$GITHUB_WORKSPACE"/dist/orbit_*.deb | grep -q 'usr/share/applications/orbit.desktop'
+          dpkg-deb --contents "$GITHUB_WORKSPACE"/dist/orbit_*.deb | grep -q '/usr/bin/orbit-doctor'
       - uses: actions/upload-artifact@v4
         with:
           name: orbit-desktop-linux-mint-deb
           path: dist/orbit_*.deb
+      - name: Build AppImage
+        run: |
+          curl -fsSL -o /tmp/appimagetool https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          chmod +x /tmp/appimagetool
+          APPIMAGETOOL=/tmp/appimagetool ../scripts/build-appimage.sh "$GITHUB_WORKSPACE/dist"
+      - name: Validate AppImage
+        run: |
+          test -s "$GITHUB_WORKSPACE/dist/Orbit-x86_64.AppImage"
+          chmod +x "$GITHUB_WORKSPACE/dist/Orbit-x86_64.AppImage"
+          cd "$RUNNER_TEMP" && "$GITHUB_WORKSPACE/dist/Orbit-x86_64.AppImage" --appimage-extract >/dev/null
+          test -x squashfs-root/usr/bin/orbit-doctor
+          test -x squashfs-root/AppRun
+          squashfs-root/usr/bin/orbit-doctor || true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: orbit-desktop-appimage
+          path: dist/Orbit-x86_64.AppImage
       - uses: actions/upload-artifact@v4
         with:
           name: orbit-desktop-linux-x86_64

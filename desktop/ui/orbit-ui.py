@@ -4,7 +4,13 @@
 import json
 import os
 import re
+import shutil
 import socket
+import stat
+import subprocess
+import threading
+import time
+import urllib.request
 from pathlib import Path
 
 import gi
@@ -14,6 +20,12 @@ from gi.repository import Gdk, GLib, Gtk
 
 
 POLL_SECONDS = 3
+QUICK_TIMEOUT = 2.0
+# `send-file` answers only after the phone has accepted and verified the whole file.
+TRANSFER_TIMEOUT = 3600.0
+RELEASE_API = "https://api.github.com/repos/8mno/Orbit/releases/latest"
+RELEASE_URL_PREFIX = "https://github.com/8mno/Orbit/releases/download/"
+CHECK_INTERVAL_SECONDS = 24 * 3600
 DEVICE_ID_RE = re.compile(r"^[0-9a-f]{32}$")
 
 CSS = b"""
@@ -41,6 +53,17 @@ headerbar {
 }
 .accent {
   color: #b794fa;
+}
+.online {
+  color: #4ade80;
+}
+button {
+  background: #181428;
+  color: #edeaf7;
+  border: 1px solid #2a2342;
+}
+button:disabled {
+  color: #6b6684;
 }
 button.suggested-action {
   background: #6d28d9;
@@ -72,13 +95,13 @@ def control_socket_path():
     return Path(".orbit") / "orbit.sock"
 
 
-def request(command):
+def request(command, timeout=QUICK_TIMEOUT):
     path = control_socket_path()
     payload = (command + "\n").encode("utf-8")
     response = bytearray()
 
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
-        connection.settimeout(2.0)
+        connection.settimeout(timeout)
         connection.connect(str(path))
         connection.sendall(payload)
 
@@ -98,16 +121,93 @@ def request(command):
     return result
 
 
+def config_dir():
+    override = os.environ.get("ORBIT_CONFIG_DIR")
+    if override:
+        return Path(override)
+    base = os.environ.get("XDG_CONFIG_HOME") or os.path.join(os.path.expanduser("~"), ".config")
+    return Path(base) / "orbit"
+
+
+def installed_build():
+    """Release run number this install was built from (0 for local builds)."""
+    candidates = []
+    appdir = os.environ.get("APPDIR")
+    if appdir:
+        candidates.append(Path(appdir) / "usr/share/orbit/build")
+    candidates.append(Path("/usr/share/orbit/build"))
+    for path in candidates:
+        try:
+            return int(path.read_text().strip())
+        except (OSError, ValueError):
+            continue
+    return 0
+
+
+def fetch_latest_release():
+    """Returns {"build", "appimage", "deb"} for the newest release, or None."""
+    request_obj = urllib.request.Request(RELEASE_API, headers={"Accept": "application/vnd.github+json"})
+    with urllib.request.urlopen(request_obj, timeout=10) as response:
+        release = json.load(response)
+    match = re.fullmatch(r"build-(\d+)", str(release.get("tag_name", "")))
+    if not match:
+        return None
+    urls = {}
+    for asset in release.get("assets", []):
+        url = str(asset.get("browser_download_url", ""))
+        if url.startswith(RELEASE_URL_PREFIX):
+            urls[asset.get("name")] = url
+    return {
+        "build": int(match.group(1)),
+        "appimage": urls.get("Orbit-x86_64.AppImage"),
+        "deb": urls.get("orbit-desktop.deb"),
+    }
+
+
+def download(url, target, progress=None):
+    if not url.startswith(RELEASE_URL_PREFIX):
+        raise RuntimeError("refusing to download from an unexpected address")
+    with urllib.request.urlopen(url, timeout=30) as response, open(target, "wb") as output:
+        total = int(response.headers.get("Content-Length") or 0)
+        done = 0
+        while True:
+            chunk = response.read(256 * 1024)
+            if not chunk:
+                break
+            output.write(chunk)
+            done += len(chunk)
+            if progress and total:
+                progress(done * 100 // total)
+        if total and done != total:
+            raise RuntimeError("download was incomplete")
+
+
 def add_class(widget, name):
     widget.get_style_context().add_class(name)
+
+
+def describe_device_status(report):
+    """One line of real telemetry reported by the phone, or an empty string."""
+    parts = []
+    os_version = report.get("osVersion")
+    if os_version:
+        parts.append(str(os_version))
+    battery = report.get("batteryPercent")
+    if isinstance(battery, int):
+        text = "Battery {}%".format(battery)
+        if report.get("charging"):
+            text += " (charging)"
+        parts.append(text)
+    return " • ".join(parts)
 
 
 class OrbitWindow(Gtk.Window):
     def __init__(self):
         super().__init__(title="Orbit")
-        self.set_default_size(720, 560)
+        self.set_default_size(720, 600)
         self.set_border_width(18)
         self.set_position(Gtk.WindowPosition.CENTER)
+        self._rendered = None
 
         header = Gtk.HeaderBar()
         header.set_show_close_button(True)
@@ -133,6 +233,17 @@ class OrbitWindow(Gtk.Window):
         self.status_details.set_line_wrap(True)
         add_class(self.status_details, "muted")
         status_card.pack_start(self.status_details, False, False, 0)
+
+        remote_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        status_card.pack_start(remote_row, False, False, 0)
+        self.remote_label = Gtk.Label()
+        self.remote_label.set_xalign(0)
+        add_class(self.remote_label, "muted")
+        remote_row.pack_start(self.remote_label, True, True, 0)
+        self.remote_button = Gtk.Button.new_with_label("Enable remote input")
+        self.remote_button.connect("clicked", self.toggle_remote_input)
+        remote_row.pack_end(self.remote_button, False, False, 0)
+        self.remote_enabled = False
 
         self.pending_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
         self.pending_card.set_border_width(16)
@@ -161,6 +272,52 @@ class OrbitWindow(Gtk.Window):
         reject.connect("clicked", lambda _button: self.run_action("reject"))
         pending_actions.pack_start(reject, False, False, 0)
 
+        self.missing_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        self.missing_card.set_border_width(16)
+        add_class(self.missing_card, "card")
+        root.pack_start(self.missing_card, False, False, 0)
+
+        missing_heading = Gtk.Label(label="Missing on this computer")
+        missing_heading.set_xalign(0)
+        add_class(missing_heading, "title")
+        self.missing_card.pack_start(missing_heading, False, False, 0)
+
+        self.missing_details = Gtk.Label()
+        self.missing_details.set_xalign(0)
+        self.missing_details.set_line_wrap(True)
+        self.missing_details.set_selectable(True)
+        add_class(self.missing_details, "muted")
+        self.missing_card.pack_start(self.missing_details, False, False, 0)
+
+        self.missing_command = ""
+        copy_command = Gtk.Button.new_with_label("Copy command")
+        copy_command.set_halign(Gtk.Align.START)
+        copy_command.connect("clicked", self.copy_install_command)
+        self.missing_card.pack_start(copy_command, False, False, 0)
+
+        self.update_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        self.update_card.set_border_width(16)
+        add_class(self.update_card, "card")
+        root.pack_start(self.update_card, False, False, 0)
+
+        update_heading = Gtk.Label(label="Update available")
+        update_heading.set_xalign(0)
+        add_class(update_heading, "title")
+        self.update_card.pack_start(update_heading, False, False, 0)
+
+        self.update_details = Gtk.Label()
+        self.update_details.set_xalign(0)
+        self.update_details.set_line_wrap(True)
+        self.update_details.set_selectable(True)
+        add_class(self.update_details, "muted")
+        self.update_card.pack_start(self.update_details, False, False, 0)
+
+        self.update_release = None
+        self.update_button = Gtk.Button.new_with_label("Update now")
+        self.update_button.set_halign(Gtk.Align.START)
+        self.update_button.connect("clicked", self.apply_update)
+        self.update_card.pack_start(self.update_button, False, False, 0)
+
         devices_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
         devices_card.set_border_width(16)
         add_class(devices_card, "card")
@@ -175,6 +332,12 @@ class OrbitWindow(Gtk.Window):
         self.devices_list.set_selection_mode(Gtk.SelectionMode.NONE)
         devices_card.pack_start(self.devices_list, True, True, 0)
 
+        self.notice = Gtk.Label()
+        self.notice.set_xalign(0)
+        self.notice.set_line_wrap(True)
+        add_class(self.notice, "accent")
+        root.pack_start(self.notice, False, False, 0)
+
         footer = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         root.pack_start(footer, False, False, 0)
 
@@ -182,13 +345,23 @@ class OrbitWindow(Gtk.Window):
         refresh.connect("clicked", lambda _button: self.refresh())
         footer.pack_start(refresh, False, False, 0)
 
+        updates_button = Gtk.Button.new_with_label("Check for updates")
+        updates_button.connect("clicked", lambda _button: self.check_updates(manual=True))
+        footer.pack_start(updates_button, False, False, 0)
+
         footer_label = Gtk.Label(label="Local network • TLS 1.3")
         footer_label.set_xalign(1)
         add_class(footer_label, "muted")
         footer.pack_end(footer_label, True, True, 0)
 
         self.pending_card.hide()
+        self.missing_card.set_no_show_all(True)
+        self.missing_card.hide()
+        self.update_card.set_no_show_all(True)
+        self.update_card.hide()
         self.connect("destroy", Gtk.main_quit)
+        self.check_requirements()
+        self.check_updates(manual=False)
         self.refresh()
         GLib.timeout_add_seconds(POLL_SECONDS, self.refresh)
 
@@ -204,6 +377,133 @@ class OrbitWindow(Gtk.Window):
         dialog.run()
         dialog.destroy()
 
+    def check_requirements(self):
+        """Asks orbit-doctor which optional packages are missing and shows the install command."""
+        doctor = shutil.which("orbit-doctor")
+        if not doctor:
+            return
+
+        def worker():
+            try:
+                result = subprocess.run(
+                    [doctor, "--packages"],
+                    capture_output=True,
+                    text=True,
+                    timeout=15,
+                    check=False,
+                )
+                packages = result.stdout.strip()
+            except (OSError, subprocess.SubprocessError):
+                return
+            if packages:
+                GLib.idle_add(self.show_missing, packages)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def show_missing(self, packages):
+        self.missing_command = "sudo apt install " + packages
+        self.missing_details.set_text(
+            "Some Orbit features need extra packages (clipboard, remote input, notifications).\n"
+            + self.missing_command
+        )
+        self.missing_card.set_no_show_all(False)
+        self.missing_card.show_all()
+        return False
+
+    def copy_install_command(self, _button):
+        clipboard = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
+        clipboard.set_text(self.missing_command, -1)
+        self.set_notice("Install command copied. Paste it in a terminal.")
+
+    def check_updates(self, manual):
+        """Looks for a newer release on GitHub: at most once a day automatically, on demand otherwise."""
+        marker = config_dir() / "update-check"
+        if not manual:
+            if os.environ.get("ORBIT_NO_UPDATE_CHECK"):
+                return
+            try:
+                if time.time() - marker.stat().st_mtime < CHECK_INTERVAL_SECONDS:
+                    return
+            except OSError:
+                pass
+        else:
+            self.set_notice("Checking for updates…")
+
+        def worker():
+            try:
+                latest = fetch_latest_release()
+                try:
+                    marker.parent.mkdir(parents=True, exist_ok=True)
+                    marker.touch()
+                except OSError:
+                    pass
+            except (OSError, ValueError) as error:
+                if manual:
+                    GLib.idle_add(self.set_notice, "Could not check for updates: {}".format(error))
+                return
+            if latest and latest["build"] > installed_build():
+                GLib.idle_add(self.show_update, latest)
+            elif manual:
+                GLib.idle_add(self.set_notice, "Orbit is up to date.")
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def show_update(self, latest):
+        self.update_release = latest
+        appimage = os.environ.get("APPIMAGE")
+        if appimage and latest["appimage"]:
+            text = "Build {} is available. Orbit will replace this AppImage and ask you to reopen it.".format(latest["build"])
+        elif latest["deb"]:
+            text = "Build {} is available. Orbit will download the package; install it with the command shown afterwards.".format(latest["build"])
+        else:
+            text = "Build {} is available, but it has no download for this install.".format(latest["build"])
+            self.update_button.set_sensitive(False)
+        self.update_details.set_text(text)
+        self.update_card.set_no_show_all(False)
+        self.update_card.show_all()
+        return False
+
+    def apply_update(self, _button):
+        latest = self.update_release
+        if not latest:
+            return
+        self.update_button.set_sensitive(False)
+        appimage = os.environ.get("APPIMAGE")
+
+        def progress(percent):
+            GLib.idle_add(self.set_notice, "Downloading update… {}%".format(percent))
+
+        def worker():
+            try:
+                if appimage and latest["appimage"]:
+                    staged = appimage + ".new"
+                    download(latest["appimage"], staged, progress)
+                    os.chmod(staged, os.stat(staged).st_mode | stat.S_IXUSR)
+                    os.replace(staged, appimage)
+                    # The running service is the old version; stop it so the next launch starts the new one.
+                    subprocess.run(["pkill", "-x", "orbitd"], check=False)
+                    GLib.idle_add(self.update_done, "Updated. Close and reopen Orbit to use build {}.".format(latest["build"]))
+                else:
+                    directory = Path.home() / "Downloads" / "Orbit"
+                    directory.mkdir(parents=True, exist_ok=True)
+                    target = directory / "orbit-desktop.deb"
+                    download(latest["deb"], str(target), progress)
+                    self.missing_command = "sudo apt install " + str(target)
+                    GLib.idle_add(self.update_done, "Downloaded. Install with: " + self.missing_command)
+            except (OSError, RuntimeError, ValueError) as error:
+                GLib.idle_add(self.update_done, "Update failed: {}".format(error))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def update_done(self, message):
+        self.update_details.set_text(message)
+        self.set_notice(message)
+        self.update_button.set_sensitive(True)
+        return False
+
+    def set_notice(self, message):
+        self.notice.set_text(message)
+
     def run_action(self, command):
         try:
             request(command)
@@ -212,11 +512,100 @@ class OrbitWindow(Gtk.Window):
             self.show_error(str(error))
             self.refresh()
 
+    def run_in_background(self, command, working, done, timeout=QUICK_TIMEOUT):
+        """Runs a daemon command off the GTK thread and reports the outcome in the notice line."""
+        self.set_notice(working)
+
+        def worker():
+            try:
+                request(command, timeout)
+                GLib.idle_add(self.set_notice, done)
+            except (OSError, RuntimeError, ValueError) as error:
+                GLib.idle_add(self.set_notice, "Failed: {}".format(error))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def toggle_remote_input(self, _button):
+        self.run_action("remote-disable" if self.remote_enabled else "remote-enable")
+
+    def send_file(self, device_id, name):
+        dialog = Gtk.FileChooserDialog(
+            title="Send files to {}".format(name),
+            transient_for=self,
+            action=Gtk.FileChooserAction.OPEN,
+        )
+        dialog.set_select_multiple(True)
+        dialog.add_button("Cancel", Gtk.ResponseType.CANCEL)
+        dialog.add_button("Send", Gtk.ResponseType.OK)
+        response = dialog.run()
+        paths = dialog.get_filenames()
+        dialog.destroy()
+        if response != Gtk.ResponseType.OK or not paths:
+            return
+        self.send_files(device_id, paths)
+
+    def send_files(self, device_id, paths):
+        """Sends files one after another and reports progress and failures in the notice line."""
+        total = len(paths)
+
+        def worker():
+            failures = []
+            for index, path in enumerate(paths, start=1):
+                base = os.path.basename(path)
+                GLib.idle_add(self.set_notice, "Sending {} ({}/{})".format(base, index, total))
+                for attempt in range(3):
+                    try:
+                        request("send-file {} {}".format(device_id, path), TRANSFER_TIMEOUT)
+                        break
+                    except (OSError, RuntimeError, ValueError) as error:
+                        lost = any(
+                            text in str(error)
+                            for text in ("disconnected", "not connected", "no longer available")
+                        )
+                        if lost and attempt < 2:
+                            # The phone reconnects by itself; the retry resumes from the bytes it kept.
+                            GLib.idle_add(self.set_notice, "Connection lost. Retrying {}…".format(base))
+                            time.sleep(8)
+                            continue
+                        failures.append("{}: {}".format(base, error))
+                        break
+            if failures:
+                GLib.idle_add(self.set_notice, "Failed: " + "; ".join(failures))
+            elif total == 1:
+                GLib.idle_add(self.set_notice, "Sent {}.".format(os.path.basename(paths[0])))
+            else:
+                GLib.idle_add(self.set_notice, "Sent {} files.".format(total))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def send_clipboard(self, device_id):
+        self.run_in_background(
+            "send-clipboard " + device_id,
+            "Sending clipboard…",
+            "Clipboard sent.",
+        )
+
+    def confirm_unpair(self, device_id, name):
+        dialog = Gtk.MessageDialog(
+            transient_for=self,
+            flags=Gtk.DialogFlags.MODAL,
+            message_type=Gtk.MessageType.QUESTION,
+            buttons=Gtk.ButtonsType.YES_NO,
+            text="Unpair {}?".format(name),
+        )
+        dialog.format_secondary_text(
+            "It will lose access immediately and must be paired again to reconnect."
+        )
+        response = dialog.run()
+        dialog.destroy()
+        if response == Gtk.ResponseType.YES:
+            self.run_action("unpair " + device_id)
+
     def clear_devices(self):
         for child in self.devices_list.get_children():
             self.devices_list.remove(child)
 
-    def render_devices(self, devices):
+    def render_devices(self, devices, connected, reports):
         self.clear_devices()
         if not devices:
             empty = Gtk.Label(label="No paired devices yet")
@@ -227,29 +616,57 @@ class OrbitWindow(Gtk.Window):
             return
 
         for device in devices:
+            device_id = str(device.get("deviceId", ""))
+            valid_id = bool(DEVICE_ID_RE.fullmatch(device_id))
+            online = device_id in connected
+            device_name = str(device.get("name", "Unknown device"))
+
             row = Gtk.ListBoxRow()
             line = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
             line.set_border_width(7)
             row.add(line)
 
             details = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
-            name = Gtk.Label(label=str(device.get("name", "Unknown device")))
+            name = Gtk.Label(label=device_name)
             name.set_xalign(0)
             add_class(name, "title")
-            device_id = str(device.get("deviceId", ""))
-            fingerprint = str(device.get("fingerprint", ""))
-            subtitle = Gtk.Label(label=device_id)
+            details.pack_start(name, False, False, 0)
+
+            state = Gtk.Label(label="● Connected" if online else "○ Offline")
+            state.set_xalign(0)
+            add_class(state, "online" if online else "muted")
+            details.pack_start(state, False, False, 0)
+
+            summary = describe_device_status(reports.get(device_id, {}))
+            subtitle = Gtk.Label(label=summary if summary else device_id)
             subtitle.set_xalign(0)
             add_class(subtitle, "muted")
-            details.pack_start(name, False, False, 0)
             details.pack_start(subtitle, False, False, 0)
             line.pack_start(details, True, True, 0)
 
-            if DEVICE_ID_RE.fullmatch(device_id):
+            if valid_id:
                 unpair = Gtk.Button.new_with_label("Unpair")
                 add_class(unpair, "destructive-action")
-                unpair.connect("clicked", lambda _button, identity=device_id: self.run_action("unpair " + identity))
+                unpair.connect(
+                    "clicked",
+                    lambda _button, i=device_id, n=device_name: self.confirm_unpair(i, n),
+                )
                 line.pack_end(unpair, False, False, 0)
+
+                clipboard = Gtk.Button.new_with_label("Send clipboard")
+                clipboard.set_sensitive(online)
+                clipboard.connect(
+                    "clicked", lambda _button, i=device_id: self.send_clipboard(i)
+                )
+                line.pack_end(clipboard, False, False, 0)
+
+                send = Gtk.Button.new_with_label("Send file…")
+                send.set_sensitive(online)
+                send.connect(
+                    "clicked",
+                    lambda _button, i=device_id, n=device_name: self.send_file(i, n),
+                )
+                line.pack_end(send, False, False, 0)
 
             self.devices_list.add(row)
 
@@ -268,6 +685,16 @@ class OrbitWindow(Gtk.Window):
                 )
             )
 
+            self.remote_enabled = bool(status.get("remoteControlEnabled"))
+            if self.remote_enabled:
+                self.remote_label.set_text(
+                    "Remote input from your phone is ON (turns off when the service restarts)"
+                )
+                self.remote_button.set_label("Disable remote input")
+            else:
+                self.remote_label.set_text("Remote input from your phone is off")
+                self.remote_button.set_label("Enable remote input")
+
             pending = status.get("pending")
             if pending:
                 self.pending_details.set_text(
@@ -280,7 +707,16 @@ class OrbitWindow(Gtk.Window):
             else:
                 self.pending_card.hide()
 
-            self.render_devices(status.get("paired") or [])
+            paired = status.get("paired") or []
+            connected = set(status.get("connected") or [])
+            reports = {
+                str(report.get("deviceId", "")): report
+                for report in (status.get("deviceStatus") or [])
+            }
+            signature = json.dumps([paired, sorted(connected), reports], sort_keys=True)
+            if signature != self._rendered:
+                self._rendered = signature
+                self.render_devices(paired, connected, reports)
         except (OSError, RuntimeError, ValueError, json.JSONDecodeError) as error:
             self.status_title.set_text("Orbit daemon unavailable")
             self.status_details.set_text(
@@ -288,7 +724,9 @@ class OrbitWindow(Gtk.Window):
                 "when you sign in.\n" + str(error)
             )
             self.pending_card.hide()
-            self.render_devices([])
+            if self._rendered is not None:
+                self._rendered = None
+                self.render_devices([], set(), {})
 
         return True
 
@@ -303,11 +741,10 @@ def main():
     )
 
     window = OrbitWindow()
-    show_pending = window.pending_card.get_visible()
+    # show_all() would reveal the pairing card even when no request is pending.
+    pairing_pending = window.pending_card.get_visible()
     window.show_all()
-    if show_pending:
-        window.pending_card.show_all()
-    else:
+    if not pairing_pending:
         window.pending_card.hide()
     Gtk.main()
 

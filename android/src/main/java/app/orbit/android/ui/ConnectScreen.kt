@@ -2,6 +2,10 @@ package app.orbit.android.ui
 
 import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.SystemClock
+import kotlinx.coroutines.delay
 import android.provider.Settings
 import kotlin.math.roundToInt
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -28,6 +32,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -37,6 +42,8 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -59,13 +66,11 @@ fun ConnectScreen(controller: LinkController) {
     val state by controller.state.collectAsState()
     val incomingOffer by controller.incomingFileOffer.collectAsState()
     val clipboardStatus by controller.clipboardStatus.collectAsState()
+    val transferStatus by controller.transferStatus.collectAsState()
     val remoteDeviceStatus by controller.remoteDeviceStatus.collectAsState()
     val remoteControlStatus by controller.remoteControlStatus.collectAsState()
-    val sendFileLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-        uri?.let(controller::sendFile)
-    }
-    val saveFileLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("*/*")) { uri ->
-        if (uri != null) controller.acceptIncomingFile(uri) else controller.rejectIncomingFile()
+    val sendFileLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
+        uris.forEach(controller::sendFile)
     }
     val notificationPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
     val context = LocalContext.current
@@ -83,6 +88,18 @@ fun ConnectScreen(controller: LinkController) {
     LaunchedEffect(Unit) {
         identity = controller.identity()
     }
+    // Reconnect to the paired desktop without the user typing an address.
+    LaunchedEffect(Unit) { controller.autoConnect() }
+    var setup by remember { mutableStateOf(readSetupStatus(context, controller.trust.all().isNotEmpty())) }
+    LaunchedEffect(Unit) {
+        // Permissions are granted on other screens, so check again while this one is open.
+        while (true) {
+            setup = readSetupStatus(context, controller.trust.all().isNotEmpty())
+            delay(2_000L)
+        }
+    }
+    var phoneName by rememberSaveable { mutableStateOf(controller.deviceName) }
+    var savedName by rememberSaveable { mutableStateOf(controller.deviceName) }
 
     Column(
         modifier = Modifier
@@ -94,6 +111,26 @@ fun ConnectScreen(controller: LinkController) {
     ) {
         Text("Orbit", style = MaterialTheme.typography.headlineLarge, color = MaterialTheme.colorScheme.onBackground)
 
+        Panel("Setup") {
+            SetupRow(setup.paired, "Pair with your desktop")
+            SetupRow(setup.notificationsAllowed, "Allow Orbit notifications", "Allow") {
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+            SetupRow(setup.batteryUnrestricted, "Unrestricted battery use", "Open") {
+                context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+            }
+            SetupRow(setup.notificationAccess, "Notification sync (optional)", "Open") {
+                context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+            }
+            SetupRow(setup.remoteControlEnabled, "Let the desktop control this phone (optional)", "Open") {
+                context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            }
+            Muted(
+                if (setup.ready) "Ready. Orbit reconnects to your desktop automatically."
+                else "Finish the unchecked items so the connection survives with the screen off.",
+            )
+        }
+
         Panel("This phone") {
             val result = identity
             when {
@@ -101,6 +138,31 @@ fun ConnectScreen(controller: LinkController) {
                 result.isFailure -> Muted("Identity error: ${result.exceptionOrNull()?.message}")
                 else -> {
                     val own = result.getOrThrow()
+                    OutlinedTextField(
+                        value = phoneName,
+                        onValueChange = { phoneName = it.take(64) },
+                        label = { Text("Name shown on your desktop") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    if (phoneName.trim() != savedName) {
+                        Button(
+                            enabled = phoneName.isNotBlank(),
+                            onClick = { if (controller.setDeviceName(phoneName)) savedName = phoneName.trim() },
+                        ) { Text("Save name") }
+                    }
+                    var autoAccept by remember { mutableStateOf(controller.autoAcceptFiles) }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text("Save files from your desktop automatically", color = OrbitColors.Text, modifier = Modifier.weight(1f))
+                        Switch(checked = autoAccept, onCheckedChange = {
+                            autoAccept = it
+                            controller.autoAcceptFiles = it
+                        })
+                    }
                     Field("Model", android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL)
                     Field("OS", "Android " + android.os.Build.VERSION.RELEASE)
                     Field("Device ID", own.deviceId)
@@ -155,7 +217,15 @@ fun ConnectScreen(controller: LinkController) {
             if (idle) {
                 Button(
                     enabled = identity?.isSuccess == true && host.isNotEmpty() && portNumber != null,
-                    onClick = { controller.connect(host, portNumber!!) },
+                    onClick = {
+                        if (Build.VERSION.SDK_INT >= 33 &&
+                            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
+                            PackageManager.PERMISSION_GRANTED
+                        ) {
+                            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        }
+                        controller.connect(host, portNumber!!)
+                    },
                 ) {
                     Text("Connect")
                 }
@@ -181,7 +251,7 @@ fun ConnectScreen(controller: LinkController) {
             }
 
             is LinkState.Pairing -> Panel("Pair with ${current.peer.deviceName}") {
-                Muted("Check that this code matches the one on the desktop. Run `orbitctl status` there to see it.")
+                Muted("Check that this code matches the one on your desktop. Orbit shows a notification there; open the Orbit window to accept.")
                 Text(
                     current.code,
                     style = MaterialTheme.typography.displaySmall.copy(
@@ -210,6 +280,7 @@ fun ConnectScreen(controller: LinkController) {
                 PeerFields(current.peer)
                 current.lastPingMs?.let { Muted("Ping reply in $it ms") }
                 clipboardStatus?.let { Muted(it) }
+                transferStatus?.let { Muted(it) }
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Button(onClick = { controller.ping() }) { Text("Ping") }
                     OutlinedButton(onClick = { sendFileLauncher.launch("*/*") }) { Text("Send file") }
@@ -229,6 +300,8 @@ fun ConnectScreen(controller: LinkController) {
             }) { Text("Allow Orbit notifications on this phone") }
         }
 
+        UpdatePanel()
+
         Panel("Remote control") {
             Muted("Enable Orbit under Android Accessibility settings to allow your paired desktop to control this phone. Enable remote input on Linux separately to control the desktop from here.")
             OutlinedButton(onClick = {
@@ -243,13 +316,33 @@ fun ConnectScreen(controller: LinkController) {
                         detectTapGestures { controller.sendRemoteInput("click", button = 1) }
                     }
                     .pointerInput(controller) {
-                        detectDragGestures { change, dragAmount ->
+                        // The desktop accepts at most 30 input events per second, but touch
+                        // events arrive faster. Sum the movement and send it every 40 ms
+                        // instead of dropping the excess.
+                        var pendingX = 0f
+                        var pendingY = 0f
+                        var lastSent = 0L
+                        fun flush() {
+                            val dx = pendingX.roundToInt()
+                            val dy = pendingY.roundToInt()
+                            if (dx != 0 || dy != 0) {
+                                controller.sendRemoteInput("move", dx, dy)
+                                pendingX -= dx
+                                pendingY -= dy
+                            }
+                            lastSent = SystemClock.uptimeMillis()
+                        }
+                        detectDragGestures(
+                            onDragEnd = { flush() },
+                            onDragCancel = { flush() },
+                        ) { change, dragAmount ->
                             change.consume()
-                            controller.sendRemoteInput(
-                                "move",
-                                dragAmount.x.roundToInt(),
-                                dragAmount.y.roundToInt(),
-                            )
+                            // Faster finger movement travels further, like a real touchpad.
+                            val speed = kotlin.math.hypot(dragAmount.x, dragAmount.y)
+                            val gain = (1.2f + speed / 25f).coerceAtMost(3f)
+                            pendingX += dragAmount.x * gain
+                            pendingY += dragAmount.y * gain
+                            if (SystemClock.uptimeMillis() - lastSent >= 25L) flush()
                         }
                     },
                 contentAlignment = Alignment.Center,
@@ -304,7 +397,7 @@ fun ConnectScreen(controller: LinkController) {
                 Text(offer.name, color = OrbitColors.Text, fontWeight = FontWeight.SemiBold)
                 Muted("${offer.size} bytes · SHA-256 verified after transfer")
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Button(onClick = { saveFileLauncher.launch(offer.name) }) { Text("Save file") }
+                    Button(onClick = { controller.acceptIncomingFileToDownloads() }) { Text("Save to Downloads/Orbit") }
                     OutlinedButton(onClick = { controller.rejectIncomingFile() }) { Text("Reject") }
                 }
             }
@@ -348,4 +441,91 @@ private fun Field(label: String, value: String) {
 @Composable
 private fun Muted(text: String) {
     Text(text, style = MaterialTheme.typography.bodyMedium, color = OrbitColors.TextMuted)
+}
+
+@Composable
+private fun SetupRow(done: Boolean, title: String, actionLabel: String? = null, onAction: () -> Unit = {}) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            (if (done) "\u2713 " else "\u25CB ") + title,
+            color = if (done) OrbitColors.AccentLight else OrbitColors.Text,
+            modifier = Modifier.weight(1f),
+        )
+        if (!done && actionLabel != null) OutlinedButton(onClick = onAction) { Text(actionLabel) }
+    }
+}
+
+@Composable
+private fun UpdatePanel() {
+    val context = LocalContext.current
+    val updater = remember { app.orbit.android.update.Updater(context) }
+    val prefs = remember { context.getSharedPreferences("orbit", android.content.Context.MODE_PRIVATE) }
+    val scope = rememberCoroutineScope()
+    var available by remember { mutableStateOf<app.orbit.android.update.UpdateInfo?>(null) }
+    var message by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var automatic by remember { mutableStateOf(prefs.getBoolean("autoUpdateCheck", true)) }
+
+    fun check(manual: Boolean) {
+        if (busy) return
+        busy = true
+        if (manual) message = "Checking…"
+        scope.launch {
+            try {
+                available = updater.check()
+                prefs.edit().putLong("lastUpdateCheck", System.currentTimeMillis()).apply()
+                message = if (available != null) "Build ${available!!.build} is available." else if (manual) "Orbit is up to date." else ""
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                message = if (manual) "Could not check for updates: ${e.message ?: "no connection"}" else ""
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        val last = prefs.getLong("lastUpdateCheck", 0L)
+        if (automatic && System.currentTimeMillis() - last > 24L * 3600 * 1000) check(false)
+    }
+
+    Panel("Updates") {
+        Muted("Installed build ${updater.installedBuild}. Updates come from this project's GitHub releases; Android asks you to confirm each install.")
+        if (message.isNotBlank()) Text(message, color = OrbitColors.AccentLight)
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            OutlinedButton(enabled = !busy, onClick = { check(true) }) { Text("Check for updates") }
+            available?.let { info ->
+                Button(enabled = !busy, onClick = {
+                    busy = true
+                    message = "Downloading…"
+                    scope.launch {
+                        try {
+                            val apk = updater.download(info) { percent -> message = "Downloading… $percent%" }
+                            message = if (updater.install(apk)) "Confirm the install on the next screen." else "Allow installs from Orbit, then tap Update again."
+                        } catch (e: Exception) {
+                            if (e is kotlinx.coroutines.CancellationException) throw e
+                            message = "Update failed: ${e.message ?: "download error"}"
+                        } finally {
+                            busy = false
+                        }
+                    }
+                }) { Text("Update") }
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text("Check once a day", color = OrbitColors.Text, modifier = Modifier.weight(1f))
+            Switch(checked = automatic, onCheckedChange = {
+                automatic = it
+                prefs.edit().putBoolean("autoUpdateCheck", it).apply()
+            })
+        }
+    }
 }
