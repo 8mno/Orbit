@@ -26,7 +26,7 @@ pub struct State {
     trust: Mutex<TrustStore>,
     pending: Mutex<Option<Pending>>,
     connections: Mutex<HashMap<String, mpsc::Sender<Packet>>>,
-    outgoing_transfers: Mutex<HashMap<String, (String, oneshot::Sender<bool>)>>,
+    outgoing_transfers: Mutex<HashMap<String, (String, oneshot::Sender<Option<u64>>)>>,
     outgoing_results: Mutex<HashMap<String, (String, oneshot::Sender<bool>)>>,
     device_status: Mutex<HashMap<String, DeviceStatus>>,
     remote_control_enabled: AtomicBool,
@@ -168,7 +168,7 @@ impl State {
         &self,
         device_id: String,
         transfer_id: String,
-    ) -> oneshot::Receiver<bool> {
+    ) -> oneshot::Receiver<Option<u64>> {
         let (sender, receiver) = oneshot::channel();
         self.outgoing_transfers
             .lock()
@@ -177,7 +177,9 @@ impl State {
         receiver
     }
 
-    pub fn resolve_outgoing_transfer(&self, transfer_id: &str, accepted: bool) {
+    /// `Some(offset)` accepts the transfer and says how many bytes the receiver already has;
+    /// `None` rejects it.
+    pub fn resolve_outgoing_transfer(&self, transfer_id: &str, accepted: Option<u64>) {
         if let Some((_, sender)) = self.outgoing_transfers.lock().unwrap().remove(transfer_id) {
             let _ = sender.send(accepted);
         }
@@ -211,7 +213,7 @@ impl State {
             .collect();
         for id in approval_ids {
             if let Some((_, sender)) = approvals.remove(&id) {
-                let _ = sender.send(false);
+                let _ = sender.send(None);
             }
         }
         drop(approvals);

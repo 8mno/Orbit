@@ -26,6 +26,8 @@ pub struct IncomingTransfer {
     /// Digest announced in the offer; senders may instead send it with `complete`.
     expected_hash: Option<String>,
     hasher: Sha256,
+    /// Partial files with a stable key survive a dropped connection so the sender can resume.
+    resumable: bool,
 }
 
 impl IncomingTransfer {
@@ -34,6 +36,7 @@ impl IncomingTransfer {
         name: &str,
         size: u64,
         sha256: &str,
+        file_key: &str,
     ) -> Result<Self, String> {
         validate_transfer_id(transfer_id)?;
         if size > MAX_FILE_SIZE {
@@ -48,7 +51,8 @@ impl IncomingTransfer {
         fs::create_dir_all(&directory)
             .await
             .map_err(|e| e.to_string())?;
-        Self::create_in(&directory, transfer_id, name, size, sha256).await
+        remove_stale_partials(&directory).await;
+        Self::create_in(&directory, transfer_id, name, size, sha256, file_key).await
     }
 
     async fn create_in(
@@ -57,6 +61,7 @@ impl IncomingTransfer {
         name: &str,
         size: u64,
         sha256: &str,
+        file_key: &str,
     ) -> Result<Self, String> {
         validate_transfer_id(transfer_id)?;
         if size > MAX_FILE_SIZE {
@@ -67,10 +72,51 @@ impl IncomingTransfer {
         }
         let safe_name = sanitize_file_name(name)?;
         let destination_path = unique_destination(directory, &safe_name);
-        let temporary_path = directory.join(format!(".{transfer_id}.part"));
-        let file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
+        let resumable = is_sha256_hex(file_key);
+        let temporary_path = if resumable {
+            directory.join(format!(".orbit-{}.part", file_key.to_ascii_lowercase()))
+        } else {
+            directory.join(format!(".{transfer_id}.part"))
+        };
+
+        let mut hasher = Sha256::new();
+        let mut received = 0u64;
+        let mut options = OpenOptions::new();
+        if resumable {
+            let existing = fs::metadata(&temporary_path)
+                .await
+                .map(|m| m.len())
+                .unwrap_or(0);
+            if existing > 0 && existing < size {
+                // Feed the bytes already on disk into the digest so verification covers the whole file.
+                let mut old = File::open(&temporary_path)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                let mut buffer = vec![0u8; CHUNK_SIZE];
+                let mut remaining = existing;
+                while remaining > 0 {
+                    let want = buffer.len().min(remaining as usize);
+                    let count = old
+                        .read(&mut buffer[..want])
+                        .await
+                        .map_err(|e| e.to_string())?;
+                    if count == 0 {
+                        break;
+                    }
+                    hasher.update(&buffer[..count]);
+                    remaining -= count as u64;
+                }
+                received = existing - remaining;
+            }
+            if received > 0 {
+                options.append(true);
+            } else {
+                options.write(true).create(true).truncate(true);
+            }
+        } else {
+            options.write(true).create_new(true);
+        }
+        let file = options
             .open(&temporary_path)
             .await
             .map_err(|e| e.to_string())?;
@@ -80,10 +126,16 @@ impl IncomingTransfer {
             temporary_path,
             destination_path,
             expected_size: size,
-            received: 0,
+            received,
             expected_hash: (!sha256.is_empty()).then(|| sha256.to_ascii_lowercase()),
-            hasher: Sha256::new(),
+            hasher,
+            resumable,
         })
+    }
+
+    /// Bytes already stored; the sender continues from this offset.
+    pub fn received(&self) -> u64 {
+        self.received
     }
 
     #[cfg(test)]
@@ -168,11 +220,38 @@ impl IncomingTransfer {
 
 impl Drop for IncomingTransfer {
     fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.temporary_path);
+        if !self.resumable {
+            let _ = std::fs::remove_file(&self.temporary_path);
+        }
     }
 }
 
-fn is_sha256_hex(value: &str) -> bool {
+/// Removes abandoned resumable partial files older than a week.
+async fn remove_stale_partials(directory: &Path) {
+    let Ok(mut entries) = fs::read_dir(directory).await else {
+        return;
+    };
+    let week = Duration::from_secs(7 * 24 * 3600);
+    while let Ok(Some(entry)) = entries.next_entry().await {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if !(name.starts_with(".orbit-") && name.ends_with(".part")) {
+            continue;
+        }
+        let old = entry
+            .metadata()
+            .await
+            .ok()
+            .and_then(|m| m.modified().ok())
+            .and_then(|t| t.elapsed().ok())
+            .is_some_and(|age| age > week);
+        if old {
+            let _ = fs::remove_file(entry.path()).await;
+        }
+    }
+}
+
+pub fn is_sha256_hex(value: &str) -> bool {
     value.len() == 64 && value.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
@@ -198,6 +277,10 @@ pub async fn send_file(state: &State, device_id: &str, source: &Path) -> Result<
             .as_nanos(),
         std::process::id()
     );
+    let file_key = format!(
+        "{:x}",
+        Sha256::digest(format!("{}:{}", name, metadata.len()))
+    );
     let decision = state.begin_outgoing_transfer(device_id.to_string(), transfer_id.clone());
     if let Err(error) = state
         .send_to_device(
@@ -208,23 +291,24 @@ pub async fn send_file(state: &State, device_id: &str, source: &Path) -> Result<
                     "transferId": transfer_id,
                     "name": name,
                     "size": metadata.len(),
+                    "fileKey": file_key,
                 }),
             ),
         )
         .await
     {
-        state.resolve_outgoing_transfer(&transfer_id, false);
+        state.resolve_outgoing_transfer(&transfer_id, None);
         return Err(error);
     }
 
     let accepted = match timeout(Duration::from_secs(60), decision).await {
         Ok(Ok(accepted)) => accepted,
         Ok(Err(_)) => {
-            state.resolve_outgoing_transfer(&transfer_id, false);
+            state.resolve_outgoing_transfer(&transfer_id, None);
             return Err("device disconnected before approving the file".into());
         }
         Err(_) => {
-            state.resolve_outgoing_transfer(&transfer_id, false);
+            state.resolve_outgoing_transfer(&transfer_id, None);
             let _ = state
                 .send_to_device(
                     device_id,
@@ -237,8 +321,11 @@ pub async fn send_file(state: &State, device_id: &str, source: &Path) -> Result<
             return Err("file transfer approval timed out".into());
         }
     };
-    if !accepted {
+    let Some(resume_from) = accepted else {
         return Err("file transfer was rejected on the phone".into());
+    };
+    if resume_from > metadata.len() {
+        return Err("the phone asked to resume past the end of the file".into());
     }
 
     let mut result = state.begin_outgoing_result(device_id.to_string(), transfer_id.clone());
@@ -246,6 +333,19 @@ pub async fn send_file(state: &State, device_id: &str, source: &Path) -> Result<
         let mut file = File::open(source).await.map_err(|e| e.to_string())?;
         let mut hasher = Sha256::new();
         let mut offset = 0u64;
+        // Resuming: the phone already has the first `resume_from` bytes; they still count toward the digest.
+        while offset < resume_from {
+            let want = buffer.len().min((resume_from - offset) as usize);
+            let count = file
+                .read(&mut buffer[..want])
+                .await
+                .map_err(|e| e.to_string())?;
+            if count == 0 {
+                return Err("file is shorter than the phone's partial copy".to_string());
+            }
+            hasher.update(&buffer[..count]);
+            offset += count as u64;
+        }
         loop {
             // The phone answers `reject`/`cancel` by resolving the result channel; stop sending
             // the rest of a large file to a phone that has already given up.
@@ -460,6 +560,7 @@ mod tests {
             "../safe.txt",
             bytes.len() as u64,
             &digest,
+            "",
         )
         .await
         .unwrap();
@@ -491,6 +592,7 @@ mod tests {
             "bad.txt",
             bytes.len() as u64,
             &"0".repeat(64),
+            "",
         )
         .await
         .unwrap();
@@ -513,23 +615,29 @@ mod tests {
         let digest = format!("{:x}", Sha256::digest(bytes));
 
         let mut good =
-            IncomingTransfer::create_in(&directory, "late-1", "ok.bin", bytes.len() as u64, "")
+            IncomingTransfer::create_in(&directory, "late-1", "ok.bin", bytes.len() as u64, "", "")
                 .await
                 .unwrap();
         good.write_bytes(0, bytes).await.unwrap();
         assert!(good.finish(Some(&digest)).await.is_ok());
 
         let mut wrong =
-            IncomingTransfer::create_in(&directory, "late-2", "no.bin", bytes.len() as u64, "")
+            IncomingTransfer::create_in(&directory, "late-2", "no.bin", bytes.len() as u64, "", "")
                 .await
                 .unwrap();
         wrong.write_bytes(0, bytes).await.unwrap();
         assert!(wrong.finish(Some(&"0".repeat(64))).await.is_err());
 
-        let mut missing =
-            IncomingTransfer::create_in(&directory, "late-3", "none.bin", bytes.len() as u64, "")
-                .await
-                .unwrap();
+        let mut missing = IncomingTransfer::create_in(
+            &directory,
+            "late-3",
+            "none.bin",
+            bytes.len() as u64,
+            "",
+            "",
+        )
+        .await
+        .unwrap();
         missing.write_bytes(0, bytes).await.unwrap();
         assert!(missing.finish(None).await.is_err());
         tokio::fs::remove_dir_all(&directory).await.unwrap();

@@ -8,6 +8,7 @@ import shutil
 import socket
 import subprocess
 import threading
+import time
 from pathlib import Path
 
 import gi
@@ -347,24 +348,53 @@ class OrbitWindow(Gtk.Window):
 
     def send_file(self, device_id, name):
         dialog = Gtk.FileChooserDialog(
-            title="Send a file to {}".format(name),
+            title="Send files to {}".format(name),
             transient_for=self,
             action=Gtk.FileChooserAction.OPEN,
         )
+        dialog.set_select_multiple(True)
         dialog.add_button("Cancel", Gtk.ResponseType.CANCEL)
         dialog.add_button("Send", Gtk.ResponseType.OK)
         response = dialog.run()
-        path = dialog.get_filename()
+        paths = dialog.get_filenames()
         dialog.destroy()
-        if response != Gtk.ResponseType.OK or not path:
+        if response != Gtk.ResponseType.OK or not paths:
             return
-        base = os.path.basename(path)
-        self.run_in_background(
-            "send-file {} {}".format(device_id, path),
-            "Sending {}. Accept it on the phone.".format(base),
-            "Sent {}.".format(base),
-            TRANSFER_TIMEOUT,
-        )
+        self.send_files(device_id, paths)
+
+    def send_files(self, device_id, paths):
+        """Sends files one after another and reports progress and failures in the notice line."""
+        total = len(paths)
+
+        def worker():
+            failures = []
+            for index, path in enumerate(paths, start=1):
+                base = os.path.basename(path)
+                GLib.idle_add(self.set_notice, "Sending {} ({}/{})".format(base, index, total))
+                for attempt in range(3):
+                    try:
+                        request("send-file {} {}".format(device_id, path), TRANSFER_TIMEOUT)
+                        break
+                    except (OSError, RuntimeError, ValueError) as error:
+                        lost = any(
+                            text in str(error)
+                            for text in ("disconnected", "not connected", "no longer available")
+                        )
+                        if lost and attempt < 2:
+                            # The phone reconnects by itself; the retry resumes from the bytes it kept.
+                            GLib.idle_add(self.set_notice, "Connection lost. Retrying {}…".format(base))
+                            time.sleep(8)
+                            continue
+                        failures.append("{}: {}".format(base, error))
+                        break
+            if failures:
+                GLib.idle_add(self.set_notice, "Failed: " + "; ".join(failures))
+            elif total == 1:
+                GLib.idle_add(self.set_notice, "Sent {}.".format(os.path.basename(paths[0])))
+            else:
+                GLib.idle_add(self.set_notice, "Sent {} files.".format(total))
+
+        threading.Thread(target=worker, daemon=True).start()
 
     def send_clipboard(self, device_id):
         self.run_in_background(

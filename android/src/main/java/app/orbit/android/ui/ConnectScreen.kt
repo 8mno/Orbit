@@ -32,6 +32,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -66,8 +67,8 @@ fun ConnectScreen(controller: LinkController) {
     val transferStatus by controller.transferStatus.collectAsState()
     val remoteDeviceStatus by controller.remoteDeviceStatus.collectAsState()
     val remoteControlStatus by controller.remoteControlStatus.collectAsState()
-    val sendFileLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-        uri?.let(controller::sendFile)
+    val sendFileLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
+        uris.forEach(controller::sendFile)
     }
     val notificationPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
     val context = LocalContext.current
@@ -147,6 +148,18 @@ fun ConnectScreen(controller: LinkController) {
                             enabled = phoneName.isNotBlank(),
                             onClick = { if (controller.setDeviceName(phoneName)) savedName = phoneName.trim() },
                         ) { Text("Save name") }
+                    }
+                    var autoAccept by remember { mutableStateOf(controller.autoAcceptFiles) }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text("Save files from your desktop automatically", color = OrbitColors.Text, modifier = Modifier.weight(1f))
+                        Switch(checked = autoAccept, onCheckedChange = {
+                            autoAccept = it
+                            controller.autoAcceptFiles = it
+                        })
                     }
                     Field("Model", android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL)
                     Field("OS", "Android " + android.os.Build.VERSION.RELEASE)

@@ -65,7 +65,7 @@ sealed interface LinkState {
     data class Failed(val message: String) : LinkState
 }
 
-data class IncomingFileOffer(val transferId: String, val name: String, val size: Long, val sha256: String)
+data class IncomingFileOffer(val transferId: String, val name: String, val size: Long, val sha256: String, val fileKey: String = "")
 data class RemoteDeviceStatus(
     val deviceId: String,
     val deviceName: String,
@@ -77,7 +77,7 @@ data class RemoteDeviceStatus(
     val storageFreeBytes: Long?,
     val updatedAt: Long,
 )
-private data class OutgoingFile(val transferId: String, val uri: Uri, val name: String, val size: Long)
+private data class OutgoingFile(val transferId: String, val uri: Uri, val name: String, val size: Long, val fileKey: String)
 private data class ReceivingFile(
     val offer: IncomingFileOffer,
     val uri: Uri,
@@ -104,7 +104,8 @@ private sealed interface Command {
     data object Disconnect : Command
     data object PairingTimeout : Command
     data class SendFile(val uri: Uri) : Command
-    data class AcceptIncomingFile(val uri: Uri) : Command
+    /** A null [uri] saves into Downloads/Orbit, resuming an earlier partial copy when there is one. */
+    data class AcceptIncomingFile(val uri: Uri?) : Command
     data object RejectIncomingFile : Command
     data object SendClipboard : Command
     data class SendRemoteInput(val body: JSONObject) : Command
@@ -238,17 +239,71 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
     fun acceptIncomingFile(uri: Uri) = post(Command.AcceptIncomingFile(uri))
 
     /** Saves the offered file into Downloads/Orbit without asking where to put it. */
-    fun acceptIncomingFileToDownloads() {
-        val offer = mutableIncomingFileOffer.value ?: return
-        scope.launch(Dispatchers.IO) {
-            try {
-                post(Command.AcceptIncomingFile(createDownloadsEntry(offer.name)))
-            } catch (e: Exception) {
-                if (e is CancellationException) throw e
-                mutableTransferStatus.value = "Cannot save ${offer.name}: ${describe(e)}"
-                post(Command.RejectIncomingFile)
-            }
+    fun acceptIncomingFileToDownloads() = post(Command.AcceptIncomingFile(null))
+
+    /** Files offered by a paired desktop are saved without asking. */
+    var autoAcceptFiles: Boolean
+        get() = prefs.getBoolean("autoAcceptFiles", true)
+        set(value) = prefs.edit().putBoolean("autoAcceptFiles", value).apply()
+
+    private fun partialUri(fileKey: String): Uri? =
+        prefs.getString("partial.$fileKey", null)?.let(Uri::parse)
+
+    private fun rememberPartial(fileKey: String, uri: Uri) {
+        if (fileKey.isNotEmpty()) prefs.edit().putString("partial.$fileKey", uri.toString()).apply()
+    }
+
+    private fun forgetPartial(fileKey: String) {
+        if (fileKey.isNotEmpty()) prefs.edit().remove("partial.$fileKey").apply()
+    }
+
+    /** Throws away a half-received file and the note that it could be resumed. */
+    private fun dropPartial(file: ReceivingFile) {
+        runCatching { file.output.close() }
+        discardPartialFile(file.uri)
+        forgetPartial(file.offer.fileKey)
+    }
+
+    private fun storedSize(uri: Uri): Long =
+        runCatching { appContext.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: -1L }
+            .getOrDefault(-1L)
+
+    /** Opens where [offer] will be written: a resumed partial copy when one exists, otherwise a new file. */
+    private fun openReceiveTarget(offer: IncomingFileOffer, chosen: Uri?): ReceivingFile {
+        val resolver = appContext.contentResolver
+        if (chosen != null) {
+            val output = resolver.openOutputStream(chosen, "w") ?: throw IOException("Cannot open destination")
+            return ReceivingFile(offer, chosen, output)
         }
+        val partial = offer.fileKey.takeIf { it.isNotEmpty() }?.let(::partialUri)
+        if (partial != null) {
+            val have = storedSize(partial)
+            if (have in 1 until offer.size) {
+                try {
+                    val digest = MessageDigest.getInstance("SHA-256")
+                    resolver.openInputStream(partial)?.use { input ->
+                        val buffer = ByteArray(FILE_CHUNK_SIZE)
+                        var remaining = have
+                        while (remaining > 0) {
+                            val n = input.read(buffer, 0, minOf(buffer.size.toLong(), remaining).toInt())
+                            if (n < 0) throw IOException("Partial file is shorter than expected")
+                            digest.update(buffer, 0, n)
+                            remaining -= n
+                        }
+                    } ?: throw IOException("Cannot read the partial file")
+                    val output = resolver.openOutputStream(partial, "wa") ?: throw IOException("Cannot reopen the partial file")
+                    return ReceivingFile(offer, partial, output, digest, received = have)
+                } catch (e: IOException) {
+                    // Fall through and start again from zero.
+                }
+            }
+            discardPartialFile(partial)
+            forgetPartial(offer.fileKey)
+        }
+        val uri = createDownloadsEntry(offer.name)
+        val output = resolver.openOutputStream(uri, "w") ?: throw IOException("Cannot open destination")
+        rememberPartial(offer.fileKey, uri)
+        return ReceivingFile(offer, uri, output)
     }
 
     private fun createDownloadsEntry(name: String): Uri {
@@ -380,7 +435,8 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
             } ?: throw IOException("Cannot open selected file")
         }
         if (size > MAX_TRANSFER_SIZE) throw IOException("File exceeds the 2 GiB transfer limit")
-        OutgoingFile(UUID.randomUUID().toString(), uri, name, size)
+        val fileKey = MessageDigest.getInstance("SHA-256").digest("$name:$size".toByteArray()).joinToString("") { "%02x".format(it) }
+        OutgoingFile(UUID.randomUUID().toString(), uri, name, size, fileKey)
     }
 
     /** Reads until [buffer] is full or the stream ends, so every data frame except the last is full size. */
@@ -416,11 +472,36 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
         val remoteCommandTimes = java.util.ArrayDeque<Long>()
         var outgoingFile: OutgoingFile? = null
         var receivingFile: ReceivingFile? = null
+        val sendQueue = ArrayDeque<Uri>()
 
         mutableState.value =
             if (trust.isTrusted(peer.fingerprint)) LinkState.Connected(peer, null) else LinkState.NeedsPairing(peer)
 
         suspend fun send(packet: Packet) = withContext(Dispatchers.IO) { session.send(packet) }
+
+        /** Offers the next queued file; files that cannot be read are skipped so the rest still go out. */
+        suspend fun startNextSend() {
+            while (outgoingFile == null) {
+                val uri = sendQueue.removeFirstOrNull() ?: return
+                val more = if (sendQueue.isEmpty()) "" else " (${sendQueue.size} more waiting)"
+                mutableTransferStatus.value = "Preparing file…$more"
+                // A file that cannot be read must not tear down the connection.
+                val outgoing = try {
+                    prepareOutgoingFile(uri)
+                } catch (e: Exception) {
+                    if (e is CancellationException) throw e
+                    mutableTransferStatus.value = "Cannot send file: ${describe(e)}"
+                    null
+                } ?: continue
+                outgoingFile = outgoing
+                send(Packet.create("orbit.file.offer", JSONObject()
+                    .put("transferId", outgoing.transferId)
+                    .put("name", outgoing.name)
+                    .put("size", outgoing.size)
+                    .put("fileKey", outgoing.fileKey)))
+                mutableTransferStatus.value = "Waiting for the desktop to accept ${outgoing.name}…$more"
+            }
+        }
 
         suspend fun sendDeviceStatus() {
             send(Packet.create("orbit.device.status", localDeviceStatus(identity)))
@@ -594,6 +675,7 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
                                         name = packet.body.optString("name"),
                                         size = packet.body.optLong("size", -1),
                                         sha256 = packet.body.optString("sha256"),
+                                        fileKey = packet.body.optString("fileKey").takeIf { it.matches(SHA256_PATTERN) } ?: "",
                                     )
                                     if (offer.transferId.isBlank() || offer.transferId.length > 64 ||
                                         offer.name.isBlank() || offer.name.length > 128 ||
@@ -604,6 +686,7 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
                                             .put("reason", "Invalid file offer")))
                                     } else {
                                         mutableIncomingFileOffer.value = offer
+                                        if (autoAcceptFiles) queue.trySend(Command.AcceptIncomingFile(null))
                                     }
                                 }
                             }
@@ -636,8 +719,7 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
                                             )
                                         }
                                     } catch (e: Exception) {
-                                        runCatching { active.output.close() }
-                                        discardPartialFile(active.uri)
+                                        dropPartial(active)
                                         receivingFile = null
                                         mutableTransferStatus.value =
                                             "Could not receive ${active.offer.name}: ${e.message ?: "file write failed"}"
@@ -658,7 +740,13 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
                                     }
                                     val ok = active.received == active.offer.size &&
                                         expectedHash.isNotEmpty() && actualHash.equals(expectedHash, true) && closeOk
-                                    if (ok) markDownloadComplete(active.uri) else discardPartialFile(active.uri)
+                                    if (ok) {
+                                        runCatching { active.output.close() }
+                                        markDownloadComplete(active.uri)
+                                        forgetPartial(active.offer.fileKey)
+                                    } else {
+                                        dropPartial(active)
+                                    }
                                     receivingFile = null
                                     mutableTransferStatus.value =
                                         if (ok) "Saved ${active.offer.name} to Downloads/Orbit" else "Could not verify ${active.offer.name}; the partial file was removed"
@@ -675,8 +763,13 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
                             }
                             "orbit.file.accept" -> {
                                 val outgoing = outgoingFile
+                                val resumeFrom = packet.body.optLong("resumeFrom", 0)
                                 if (outgoing != null && outgoing.transferId == packet.body.optString("transferId")) {
-                                    scope.launch(Dispatchers.IO) {
+                                    if (resumeFrom < 0 || resumeFrom > outgoing.size) {
+                                        send(Packet.create("orbit.file.cancel", JSONObject().put("transferId", outgoing.transferId)))
+                                        outgoingFile = null
+                                        mutableTransferStatus.value = "The desktop asked for an invalid resume position"
+                                    } else scope.launch(Dispatchers.IO) {
                                         try {
                                             val digest = MessageDigest.getInstance("SHA-256")
                                             val startedAt = System.currentTimeMillis()
@@ -684,6 +777,13 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
                                             appContext.contentResolver.openInputStream(outgoing.uri)?.use { input ->
                                                 val buffer = ByteArray(FILE_CHUNK_SIZE)
                                                 var offset = 0L
+                                                // The desktop kept the first bytes from an interrupted attempt; they still count toward the digest.
+                                                while (offset < resumeFrom) {
+                                                    val n = input.read(buffer, 0, minOf(buffer.size.toLong(), resumeFrom - offset).toInt())
+                                                    if (n < 0) throw IOException("File is shorter than the desktop's partial copy")
+                                                    digest.update(buffer, 0, n)
+                                                    offset += n
+                                                }
                                                 while (true) {
                                                     val count = readFully(input, buffer)
                                                     if (count <= 0) break
@@ -730,10 +830,11 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
                                         if (failed) "${outgoing.name}: $reason" else "${outgoing.name} reached your desktop",
                                     )
                                     outgoingFile = null
+                                    startNextSend()
+                                    startNextSend()
                                 }
                                 if (receivingFile?.offer?.transferId == transferId) {
-                                    runCatching { receivingFile?.output?.close() }
-                                    receivingFile?.uri?.let(::discardPartialFile)
+                                    receivingFile?.let(::dropPartial)
                                     receivingFile = null
                                     mutableTransferStatus.value = "The desktop cancelled the transfer"
                                 }
@@ -741,13 +842,13 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
                             "orbit.file.cancel" -> {
                                 val transferId = packet.body.optString("transferId")
                                 if (receivingFile?.offer?.transferId == transferId) {
-                                    runCatching { receivingFile?.output?.close() }
-                                    receivingFile?.uri?.let(::discardPartialFile)
+                                    receivingFile?.let(::dropPartial)
                                     receivingFile = null
                                     mutableTransferStatus.value = "The desktop cancelled the transfer"
                                 }
                                 if (outgoingFile?.transferId == transferId) {
                                     outgoingFile = null
+                                    startNextSend()
                                     mutableTransferStatus.value = "The desktop cancelled the transfer"
                                 }
                                 if (mutableIncomingFileOffer.value?.transferId == transferId) {
@@ -798,40 +899,29 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
                             fail("Pairing timed out")
                             return
                         }
-                        is Command.SendFile -> if (mutableState.value is LinkState.Connected && outgoingFile == null) {
-                            mutableTransferStatus.value = "Preparing file…"
-                            // A file that cannot be read must not tear down the connection.
-                            val outgoing = try {
-                                prepareOutgoingFile(event.command.uri)
-                            } catch (e: Exception) {
-                                if (e is CancellationException) throw e
-                                mutableTransferStatus.value = "Cannot send file: ${describe(e)}"
-                                null
-                            }
-                            if (outgoing != null) {
-                                outgoingFile = outgoing
-                                send(Packet.create("orbit.file.offer", JSONObject()
-                                    .put("transferId", outgoing.transferId)
-                                    .put("name", outgoing.name)
-                                    .put("size", outgoing.size)))
-                                mutableTransferStatus.value = "Waiting for the desktop to accept ${outgoing.name}…"
-                            }
+                        is Command.SendFile -> if (mutableState.value is LinkState.Connected) {
+                            sendQueue.add(event.command.uri)
+                            if (outgoingFile == null) startNextSend()
                         }
 
                         is Command.AcceptIncomingFile -> {
                             val offer = mutableIncomingFileOffer.value
                             if (offer != null && receivingFile == null) {
                                 try {
-                                    val output = appContext.contentResolver.openOutputStream(event.command.uri, "w")
-                                        ?: throw IOException("Cannot open destination")
-                                    receivingFile = ReceivingFile(offer, event.command.uri, output)
+                                    val target = withContext(Dispatchers.IO) { openReceiveTarget(offer, event.command.uri) }
+                                    receivingFile = target
                                     mutableIncomingFileOffer.value = null
-                                    send(Packet.create("orbit.file.accept", JSONObject().put("transferId", offer.transferId)))
-                                    mutableTransferStatus.value = "Receiving ${offer.name}…"
+                                    send(Packet.create("orbit.file.accept", JSONObject()
+                                        .put("transferId", offer.transferId)
+                                        .put("resumeFrom", target.received)))
+                                    mutableTransferStatus.value =
+                                        if (target.received > 0) "Resuming ${offer.name} from ${target.received / 1024} KB…" else "Receiving ${offer.name}…"
                                 } catch (e: Exception) {
+                                    if (e is CancellationException) throw e
                                     send(Packet.create("orbit.file.reject", JSONObject()
                                         .put("transferId", offer.transferId)
                                         .put("reason", describe(e))))
+                                    mutableTransferStatus.value = "Cannot save ${offer.name}: ${describe(e)}"
                                     mutableIncomingFileOffer.value = null
                                 }
                             }
@@ -881,6 +971,7 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
                         is Command.FileSendFailed -> {
                             if (outgoingFile?.transferId == event.command.transferId) {
                                 outgoingFile = null
+                                startNextSend()
                                 mutableTransferStatus.value = event.command.message
                             }
                         }
@@ -902,7 +993,8 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
             }
             receivingFile?.let {
                 runCatching { it.output.close() }
-                discardPartialFile(it.uri)
+                // A tracked partial copy stays so the desktop can resume it after we reconnect.
+                if (it.offer.fileKey.isEmpty() || partialUri(it.offer.fileKey) != it.uri) discardPartialFile(it.uri)
             }
             receivingFile = null
             mutableIncomingFileOffer.value = null

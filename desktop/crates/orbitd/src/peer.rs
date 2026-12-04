@@ -107,9 +107,8 @@ where
             timeout(UNPAIRED_IDLE_TIMEOUT, stream.read(&mut buf)).await??
         };
         if n == 0 {
-            for (_, transfer) in transfers.drain() {
-                transfer.cancel().await;
-            }
+            // Interrupted transfers keep their partial file so the sender can resume them.
+            transfers.clear();
             return Ok(());
         }
         last_activity = Instant::now();
@@ -226,13 +225,15 @@ where
                     let name = packet.body["name"].as_str().unwrap_or("");
                     let size = packet.body["size"].as_u64().unwrap_or(MAX_FILE_SIZE + 1);
                     let sha256 = packet.body["sha256"].as_str().unwrap_or("");
+                    let file_key = packet.body["fileKey"].as_str().unwrap_or("");
                     let response = if transfers.len() >= 2 {
                         Err("too many active file transfers".to_string())
                     } else {
-                        IncomingTransfer::create(transfer_id, name, size, sha256).await
+                        IncomingTransfer::create(transfer_id, name, size, sha256, file_key).await
                     };
                     match response {
                         Ok(transfer) => {
+                            let resume_from = transfer.received();
                             transfers.insert(transfer_id.to_string(), transfer);
                             send(
                                 stream,
@@ -240,6 +241,7 @@ where
                                     "orbit.file.accept",
                                     json!({
                                         "transferId": transfer_id,
+                                        "resumeFrom": resume_from,
                                     }),
                                 ),
                             )
@@ -336,11 +338,12 @@ where
                 }
                 "orbit.file.accept" if trusted => {
                     let transfer_id = packet.body["transferId"].as_str().unwrap_or("");
-                    state.resolve_outgoing_transfer(transfer_id, true);
+                    let resume_from = packet.body["resumeFrom"].as_u64().unwrap_or(0);
+                    state.resolve_outgoing_transfer(transfer_id, Some(resume_from));
                 }
                 "orbit.file.reject" if trusted => {
                     let transfer_id = packet.body["transferId"].as_str().unwrap_or("");
-                    state.resolve_outgoing_transfer(transfer_id, false);
+                    state.resolve_outgoing_transfer(transfer_id, None);
                     state.resolve_outgoing_result(transfer_id, false);
                 }
                 "orbit.file.result" if trusted => {
