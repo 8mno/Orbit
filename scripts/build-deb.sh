@@ -31,7 +31,7 @@ install -Dm644 "$ROOT/packaging/orbit.desktop" "$PKG_ROOT/usr/share/applications
 install -Dm644 "$ROOT/branding/orbit-mark.svg" "$PKG_ROOT/usr/share/icons/hicolor/scalable/apps/orbit.svg"
 install -Dm644 "$ROOT/packaging/control" "$PKG_ROOT/DEBIAN/control"
 
-sed -i "s/@VERSION@/$VERSION/g; s/@ARCH@/$ARCH/g" "$PKG_ROOT/DEBIAN/control"
+sed -i "s/@VERSION@/${ORBIT_VERSION:-$VERSION}/g; s/@ARCH@/$ARCH/g" "$PKG_ROOT/DEBIAN/control"
 install -d "$PKG_ROOT/usr/lib/systemd/user/default.target.wants"
 ln -s ../orbitd.service "$PKG_ROOT/usr/lib/systemd/user/default.target.wants/orbitd.service"
 

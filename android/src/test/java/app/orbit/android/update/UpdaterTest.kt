@@ -11,16 +11,17 @@ class UpdaterTest {
 
     @Test
     fun readsBuildNumberAndApkUrl() {
-        val info = parseLatestRelease(release("build-17", "orbit-android.apk", "https://github.com/a/orbit-android.apk"))!!
-        assertEquals(17L, info.build)
+        val info = parseLatestRelease(release("v0.1.7", "orbit-android.apk", "https://github.com/a/orbit-android.apk"))!!
+        assertEquals(1_007L, info.build)
+        assertEquals("0.1.7", info.version)
         assertEquals("https://github.com/a/orbit-android.apk", info.apkUrl)
         assertEquals(42L, info.sizeBytes)
     }
 
     @Test
     fun ignoresReleasesWithoutApkOrBuildTag() {
-        assertNull(parseLatestRelease(release("build-17", "something.apk", "https://x/y")))
-        assertNull(parseLatestRelease(release("v1.2", "orbit-android.apk", "https://x/y")))
-        assertNull(parseLatestRelease(release("build-3", "orbit-android.apk", "http://insecure/y")))
+        assertNull(parseLatestRelease(release("v0.1.7", "something.apk", "https://x/y")))
+        assertNull(parseLatestRelease(release("build-12", "orbit-android.apk", "https://x/y")))
+        assertNull(parseLatestRelease(release("v0.1.3", "orbit-android.apk", "http://insecure/y")))
     }
 }

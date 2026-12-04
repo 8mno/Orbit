@@ -16,20 +16,21 @@ import org.json.JSONObject
 private const val LATEST_RELEASE_URL = "https://api.github.com/repos/8mno/Orbit/releases/latest"
 private const val APK_ASSET = "orbit-android.apk"
 
-/** A published Orbit build. [build] is the CI run number baked into the app's version code. */
-data class UpdateInfo(val build: Long, val apkUrl: String, val sizeBytes: Long)
+/** A published Orbit release. [build] is its version code: major * 1,000,000 + minor * 1,000 + patch. */
+data class UpdateInfo(val version: String, val build: Long, val apkUrl: String, val sizeBytes: Long)
 
 /** Reads a GitHub "latest release" document; null when it has no Android APK or a readable build number. */
 fun parseLatestRelease(json: String): UpdateInfo? {
     val release = JSONObject(json)
-    val build = Regex("""^build-(\d+)$""").find(release.optString("tag_name"))?.groupValues?.get(1)?.toLongOrNull()
-        ?: return null
+    val parts = Regex("""^v(\d+)\.(\d+)\.(\d+)$""").find(release.optString("tag_name"))?.groupValues ?: return null
+    val (major, minor, patch) = parts.drop(1).map { it.toLongOrNull() ?: return null }
+    val build = major * 1_000_000 + minor * 1_000 + patch
     val assets = release.optJSONArray("assets") ?: return null
     for (i in 0 until assets.length()) {
         val asset = assets.getJSONObject(i)
         if (asset.optString("name") == APK_ASSET) {
             val url = asset.optString("browser_download_url")
-            if (url.startsWith("https://")) return UpdateInfo(build, url, asset.optLong("size"))
+            if (url.startsWith("https://")) return UpdateInfo("$major.$minor.$patch", build, url, asset.optLong("size"))
         }
     }
     return null
@@ -38,6 +39,10 @@ fun parseLatestRelease(json: String): UpdateInfo? {
 /** Checks the project's public GitHub releases; nothing is sent except the request itself. */
 class Updater(context: Context) {
     private val appContext = context.applicationContext
+
+    @Suppress("DEPRECATION")
+    val installedVersion: String
+        get() = appContext.packageManager.getPackageInfo(appContext.packageName, 0).versionName ?: "unknown"
 
     @Suppress("DEPRECATION")
     val installedBuild: Long
