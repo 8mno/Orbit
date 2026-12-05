@@ -17,6 +17,8 @@ from pathlib import Path
 import gi
 
 gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
+gi.require_version("GdkPixbuf", "2.0")
 from gi.repository import Gdk, GdkPixbuf, GLib, Gtk
 
 
@@ -85,6 +87,11 @@ stacksidebar row {
 stacksidebar row:selected {
   background: #2e1f5e;
   color: #edeaf7;
+}
+.avatar-initial {
+  background-color: #8b5cf6;
+  color: #edeaf7;
+  border-radius: 9999px;
 }
 .hero {
   background-color: #181428;
@@ -247,44 +254,54 @@ def relative_time(seconds):
     return "{} d ago".format(age // 86400)
 
 
-class Avatar(Gtk.DrawingArea):
+def circle_pixbuf(pixbuf, size):
+    """The picture scaled to size x size with everything outside the inscribed circle transparent."""
+    scaled = pixbuf.scale_simple(size, size, GdkPixbuf.InterpType.BILINEAR)
+    if not scaled.get_has_alpha():
+        scaled = scaled.add_alpha(False, 0, 0, 0)
+    data = bytearray(scaled.get_pixels())
+    stride = scaled.get_rowstride()
+    radius = size / 2
+    for y in range(size):
+        for x in range(size):
+            distance = math.hypot(x + 0.5 - radius, y + 0.5 - radius)
+            if distance > radius:
+                data[y * stride + x * 4 + 3] = 0
+            elif distance > radius - 1:
+                data[y * stride + x * 4 + 3] = int(255 * (radius - distance))
+    return GdkPixbuf.Pixbuf.new_from_bytes(
+        GLib.Bytes.new(bytes(data)), GdkPixbuf.Colorspace.RGB, True, 8, size, size, stride
+    )
+
+
+class Avatar(Gtk.Stack):
     """A round device picture, or the device's initial on a violet disc when there is no picture."""
 
     def __init__(self, size):
         super().__init__()
         self.size = size
-        self.pixbuf = None
-        self.label = "?"
-        self.set_size_request(size, size)
+        self.image = Gtk.Image()
+        self.initial = Gtk.Label()
+        self.initial.set_size_request(size, size)
+        add_class(self.initial, "avatar-initial")
+        self.add_named(self.image, "photo")
+        self.add_named(self.initial, "initial")
         self.set_valign(Gtk.Align.CENTER)
-        self.connect("draw", self.on_draw)
+        self.set_halign(Gtk.Align.START)
+        self.set_content(None, "?")
 
     def set_content(self, pixbuf, name):
-        self.pixbuf = pixbuf
-        self.label = (name or "?").strip()[:1].upper() or "?"
-        self.queue_draw()
-
-    def on_draw(self, _widget, cr):
-        radius = self.size / 2
-        cr.arc(radius, radius, radius, 0, 2 * math.pi)
-        cr.clip()
-        if self.pixbuf is not None:
-            scaled = self.pixbuf.scale_simple(self.size, self.size, GdkPixbuf.InterpType.BILINEAR)
-            Gdk.cairo_set_source_pixbuf(cr, scaled, 0, 0)
-            cr.paint()
+        if pixbuf is not None:
+            self.image.set_from_pixbuf(circle_pixbuf(pixbuf, self.size))
+            self.set_visible_child_name("photo")
         else:
-            cr.set_source_rgb(0.545, 0.361, 0.965)
-            cr.paint()
-            cr.set_source_rgb(0.93, 0.92, 0.97)
-            cr.select_font_face("Sans", 0, 1)
-            cr.set_font_size(self.size * 0.45)
-            extents = cr.text_extents(self.label)
-            cr.move_to(
-                radius - extents.width / 2 - extents.x_bearing,
-                radius - extents.height / 2 - extents.y_bearing,
+            letter = (name or "?").strip()[:1].upper() or "?"
+            self.initial.set_markup(
+                '<span weight="bold" size="{}">{}</span>'.format(
+                    int(self.size * 0.45 * 0.75 * 1024), GLib.markup_escape_text(letter)
+                )
             )
-            cr.show_text(self.label)
-        return False
+            self.set_visible_child_name("initial")
 
 
 def add_class(widget, name):
