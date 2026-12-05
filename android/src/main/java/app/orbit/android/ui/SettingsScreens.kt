@@ -1,0 +1,204 @@
+package app.orbit.android.ui
+
+import android.Manifest
+import android.content.Intent
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Send
+import androidx.compose.material.icons.filled.Settings as SettingsIcon
+import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import app.orbit.android.link.Identity
+import app.orbit.android.link.LinkController
+import app.orbit.android.ui.theme.OrbitColors
+
+/** Settings index (docs/UI_SPEC.md 3.10). */
+@Composable
+fun SettingsHomeScreen(nav: Nav) {
+    ScreenHeader("Settings", nav.back)
+    OrbitCard {
+        NavRow("General", "Device name", Icons.Filled.SettingsIcon, { nav.open("settings/general") })
+        NavRow("Files", "Where received files go", Icons.Filled.Send, { nav.open("settings/files") })
+        NavRow("Notifications", "Mirroring and Orbit's messages", Icons.Filled.Notifications, { nav.open("settings/notifications") })
+        NavRow("Permissions", "What Orbit needs to keep connected", Icons.Filled.Check, { nav.open("settings/permissions") })
+        NavRow("Privacy", "Network scope, forget devices", Icons.Filled.Lock, { nav.open("settings/privacy") })
+        NavRow("Updates", "Version and automatic checks", Icons.Filled.Refresh, { nav.open("settings/updates") })
+        NavRow("Advanced", "Identity and connection details", Icons.Filled.Person, { nav.open("settings/advanced") })
+        NavRow("About Orbit", null, Icons.Filled.Info, { nav.open("settings/about") })
+    }
+}
+
+@Composable
+fun SettingsPageScreen(id: String, controller: LinkController, setup: SetupStatus, nav: Nav) {
+    val context = LocalContext.current
+    val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    when (id) {
+        "general" -> {
+            ScreenHeader("General", nav.back)
+            var name by rememberSaveable { mutableStateOf(controller.deviceName) }
+            var saved by rememberSaveable { mutableStateOf(controller.deviceName) }
+            OrbitCard {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it.take(64) },
+                    label = { Text("Name shown on your PC") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (name.trim() != saved) {
+                    Button(enabled = name.isNotBlank(), onClick = { if (controller.setDeviceName(name)) saved = name.trim() }) { Text("Save name") }
+                }
+            }
+        }
+        "files" -> {
+            ScreenHeader("Files", nav.back)
+            var autoAccept by remember { mutableStateOf(controller.autoAcceptFiles) }
+            OrbitCard {
+                LabeledValue("Received files are saved to", "Downloads/Orbit")
+                ToggleRow("Accept files automatically", "Files from your paired PC are saved without asking.", autoAccept, {
+                    autoAccept = it
+                    controller.autoAcceptFiles = it
+                })
+            }
+        }
+        "notifications" -> {
+            ScreenHeader("Notifications", nav.back)
+            OrbitCard {
+                SetupRow(setup.notificationAccess, "Send phone notifications to your PC", "Open") {
+                    context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                }
+                SetupRow(setup.notificationsAllowed, "Allow Orbit's own notifications", "Allow") {
+                    notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }
+            }
+        }
+        "permissions" -> {
+            ScreenHeader("Permissions", nav.back)
+            OrbitCard {
+                SetupRow(setup.paired, "Pair with your PC")
+                SetupRow(setup.notificationsAllowed, "Allow Orbit notifications", "Allow") {
+                    notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }
+                SetupRow(setup.batteryUnrestricted, "Unrestricted battery use", "Open") {
+                    context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                }
+                SetupRow(setup.notificationAccess, "Notification sync (optional)", "Open") {
+                    context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                }
+                SetupRow(setup.remoteControlEnabled, "Let the PC control this phone (optional)", "Open") {
+                    context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                }
+                Muted(
+                    if (setup.ready) "Ready. Orbit reconnects to your PC automatically."
+                    else "Finish the unchecked items so the connection survives with the screen off.",
+                )
+            }
+        }
+        "privacy" -> {
+            ScreenHeader("Privacy", nav.back)
+            var confirm by rememberSaveable { mutableStateOf(false) }
+            OrbitCard {
+                SectionTitle("Local network only")
+                Muted("Orbit talks directly to your PC over your Wi-Fi with TLS 1.3. There are no accounts, no cloud and no analytics.")
+            }
+            OrbitCard {
+                SectionTitle("Paired devices")
+                Muted("${controller.trust.all().size} paired")
+                SecondaryButton("Forget all paired devices", { confirm = true }, controller.trust.all().isNotEmpty())
+            }
+            if (confirm) {
+                ConfirmDialog(
+                    title = "Forget all devices?",
+                    body = "Every paired PC is removed from this phone. You will need to pair again.",
+                    confirmLabel = "Forget all",
+                    destructive = true,
+                    onConfirm = {
+                        confirm = false
+                        controller.trust.all().forEach { controller.forget(it.deviceId) }
+                    },
+                    onDismiss = { confirm = false },
+                )
+            }
+        }
+        "updates" -> {
+            ScreenHeader("Updates", nav.back)
+            UpdatePanel()
+        }
+        "advanced" -> {
+            ScreenHeader("Advanced", nav.back)
+            var identity by remember { mutableStateOf<Result<Identity>?>(null) }
+            LaunchedEffect(Unit) { identity = controller.identity() }
+            OrbitCard {
+                LabeledValue("Model", android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL)
+                LabeledValue("Android", android.os.Build.VERSION.RELEASE)
+                val result = identity
+                when {
+                    result == null -> Muted("Creating device identity…")
+                    result.isFailure -> ErrorBanner("Identity error: ${result.exceptionOrNull()?.message}")
+                    else -> {
+                        val own = result.getOrThrow()
+                        LabeledValue("Device ID", own.deviceId, mono = true)
+                        LabeledValue("Fingerprint", own.fingerprint.chunked(32).joinToString("\n"), mono = true)
+                    }
+                }
+                LabeledValue("Last PC address", controller.lastHost.ifEmpty { "none" } + ":" + controller.lastPort)
+            }
+        }
+        "about" -> {
+            ScreenHeader("About Orbit", nav.back)
+            val updater = remember { app.orbit.android.update.Updater(context) }
+            OrbitCard {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("Orbit", style = MaterialTheme.typography.headlineMedium, color = OrbitColors.Text, fontWeight = FontWeight.SemiBold)
+                    Text("v${updater.installedVersion}", color = OrbitColors.AccentLight, modifier = Modifier.padding(top = 6.dp))
+                }
+                Muted("Connected. Together.")
+                Muted("A personal Android and Linux link, inspired by KDE Connect. KDE Connect is a separate project by the KDE community; Orbit shares no branding with it.")
+                LabeledValue("Source", "github.com/8mno/Orbit")
+            }
+        }
+        else -> Unit
+    }
+}
+
+@Composable
+fun SetupRow(done: Boolean, title: String, actionLabel: String? = null, onAction: () -> Unit = {}) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            (if (done) "✓ " else "○ ") + title,
+            color = if (done) OrbitColors.AccentLight else OrbitColors.Text,
+            modifier = Modifier.weight(1f),
+        )
+        if (!done && actionLabel != null) SecondaryButton(actionLabel, onAction)
+    }
+}
