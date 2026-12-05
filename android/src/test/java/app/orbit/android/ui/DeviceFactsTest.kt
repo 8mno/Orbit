@@ -1,8 +1,8 @@
 package app.orbit.android.ui
 
 import app.orbit.android.link.LinkState
-import kotlin.test.Test
-import kotlin.test.assertEquals
+import org.junit.Test
+import org.junit.Assert.assertEquals
 
 class DeviceFactsTest {
     @Test
