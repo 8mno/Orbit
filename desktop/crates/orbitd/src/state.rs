@@ -1,9 +1,9 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
 use orbit_core::{
-    DeviceStatus, Packet, PairedDevice, PendingPairing, StatusReply, PROTOCOL_VERSION,
+    ActivityItem, DeviceStatus, Packet, PairedDevice, PendingPairing, StatusReply, PROTOCOL_VERSION,
 };
 use orbit_net::pairing::verification_code;
 use orbit_net::{Identity, TrustStore};
@@ -33,6 +33,7 @@ pub struct State {
     outgoing_results: Mutex<HashMap<String, (String, oneshot::Sender<bool>)>>,
     device_status: Mutex<HashMap<String, DeviceStatus>>,
     remote_control_enabled: AtomicBool,
+    activity: Mutex<VecDeque<ActivityItem>>,
 }
 
 impl State {
@@ -47,6 +48,7 @@ impl State {
             outgoing_transfers: Mutex::new(HashMap::new()),
             outgoing_results: Mutex::new(HashMap::new()),
             device_status: Mutex::new(HashMap::new()),
+            activity: Mutex::new(VecDeque::new()),
             remote_control_enabled: AtomicBool::new(false),
         }
     }
@@ -267,6 +269,22 @@ impl State {
             remote_control_enabled: self.remote_control_enabled(),
             pending: self.pending_info(),
             connected: self.connections.lock().unwrap().keys().cloned().collect(),
+            activity: self.activity.lock().unwrap().iter().cloned().collect(),
         }
+    }
+
+    /// Adds a line to the recent-activity feed (newest first, at most 30 kept).
+    pub fn log_activity(&self, kind: &str, text: String) {
+        let at = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let mut feed = self.activity.lock().unwrap();
+        feed.push_front(ActivityItem {
+            kind: kind.to_string(),
+            text,
+            at,
+        });
+        feed.truncate(30);
     }
 }

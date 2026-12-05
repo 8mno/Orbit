@@ -96,7 +96,12 @@ private const val KEEPALIVE_INTERVAL_MS = 20_000L
 private const val REPLY_TIMEOUT_MS = 40_000L
 private const val STATUS_EVERY_N_KEEPALIVES = 3
 
+enum class ActivityKind { Connection, FileSent, FileReceived, Failure }
+
+data class ActivityEntry(val kind: ActivityKind, val text: String, val at: Long)
+
 private sealed interface Command {
+    data object SendPhoto : Command
     data object RequestPairing : Command
     data object Accept : Command
     data object Reject : Command
@@ -130,6 +135,37 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
     private val prefs = appContext.getSharedPreferences("orbit", Context.MODE_PRIVATE)
     val trust = TrustStore(File(appContext.filesDir, "trusted.json"))
     private val notifier = ActivityNotifier(appContext)
+    val photos = PhotoStore(appContext)
+
+    /** Bumped when any device picture changes so screens redraw. */
+    private val mutablePhotoVersion = MutableStateFlow(0)
+    val photoVersion: StateFlow<Int> = mutablePhotoVersion.asStateFlow()
+
+    private val mutableActivity = MutableStateFlow<List<ActivityEntry>>(emptyList())
+    val activity: StateFlow<List<ActivityEntry>> = mutableActivity.asStateFlow()
+
+    private fun logActivity(kind: ActivityKind, text: String) {
+        mutableActivity.value = (listOf(ActivityEntry(kind, text, System.currentTimeMillis())) + mutableActivity.value).take(30)
+    }
+
+    /** Sets this phone's picture and shares it with the connected desktop. */
+    fun setOwnPhoto(uri: Uri) {
+        scope.launch(Dispatchers.IO) {
+            try {
+                photos.setOwn(uri)
+                mutablePhotoVersion.value += 1
+                post(Command.SendPhoto)
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                mutableTransferStatus.value = "Cannot use that picture: ${describe(e)}"
+            }
+        }
+    }
+
+    fun removeOwnPhoto() {
+        photos.clearOwn()
+        mutablePhotoVersion.value += 1
+    }
 
     init {
         scope.launch {
@@ -138,8 +174,10 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
                 val connected = current is LinkState.Connected
                 if (connected && !wasConnected) {
                     notifier.notify("Orbit connected", "Linked to ${(current as LinkState.Connected).peer.deviceName}", ActivityNotifier.CONNECTION_SLOT)
+                    logActivity(ActivityKind.Connection, "Connected to ${current.peer.deviceName}")
                 } else if (!connected && wasConnected) {
                     notifier.notify("Orbit disconnected", "Reconnecting automatically when the desktop is reachable", ActivityNotifier.CONNECTION_SLOT)
+                    logActivity(ActivityKind.Connection, "Disconnected")
                 }
                 wasConnected = connected
             }
@@ -507,6 +545,11 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
             send(Packet.create("orbit.device.status", localDeviceStatus(identity)))
         }
 
+        suspend fun sendOwnPhoto() {
+            val bytes = withContext(Dispatchers.IO) { photos.ownBytes() } ?: return
+            send(Packet.create("orbit.device.photo", JSONObject().put("data", Base64.encodeToString(bytes, Base64.NO_WRAP))))
+        }
+
         fun startKeepAlive() {
             if (keepAliveJob != null) return
             keepAliveJob = scope.launch {
@@ -540,11 +583,13 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
             timer?.cancel()
             mutableState.value = LinkState.Connected(peer, null)
             sendDeviceStatus()
+            sendOwnPhoto()
             startKeepAlive()
         }
 
         if (mutableState.value is LinkState.Connected) {
             sendDeviceStatus()
+            sendOwnPhoto()
             startKeepAlive()
         }
 
@@ -590,6 +635,12 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
                                 if (current is LinkState.Connected && sentAt > 0) {
                                     mutableState.value =
                                         LinkState.Connected(current.peer, System.currentTimeMillis() - sentAt)
+                                }
+                            }
+                            "orbit.device.photo" -> if (trust.isTrusted(peer.fingerprint)) {
+                                val bytes = runCatching { Base64.decode(packet.body.optString("data"), Base64.NO_WRAP) }.getOrNull()
+                                if (bytes != null && withContext(Dispatchers.IO) { photos.savePeer(peer.deviceId, bytes) }) {
+                                    mutablePhotoVersion.value += 1
                                 }
                             }
                             "orbit.device.status" -> {
@@ -750,6 +801,10 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
                                     receivingFile = null
                                     mutableTransferStatus.value =
                                         if (ok) "Saved ${active.offer.name} to Downloads/Orbit" else "Could not verify ${active.offer.name}; the partial file was removed"
+                                    logActivity(
+                                        if (ok) ActivityKind.FileReceived else ActivityKind.Failure,
+                                        if (ok) "Received ${active.offer.name}" else "Could not verify ${active.offer.name}",
+                                    )
                                     notifier.notify(
                                         if (ok) "File received" else "File transfer failed",
                                         if (ok) "${active.offer.name} is in Downloads/Orbit" else "Could not verify ${active.offer.name}",
@@ -825,6 +880,10 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
                                     val reason = packet.body.optString("reason").ifBlank { "unknown error" }
                                     mutableTransferStatus.value =
                                         if (failed) "The desktop could not receive ${outgoing.name}: $reason" else "Sent ${outgoing.name}"
+                                    logActivity(
+                                        if (failed) ActivityKind.Failure else ActivityKind.FileSent,
+                                        if (failed) "Could not send ${outgoing.name}" else "Sent ${outgoing.name}",
+                                    )
                                     notifier.notify(
                                         if (failed) "File transfer failed" else "File sent",
                                         if (failed) "${outgoing.name}: $reason" else "${outgoing.name} reached your desktop",
@@ -885,6 +944,8 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
                             fail("Pairing cancelled")
                             return
                         }
+
+                        Command.SendPhoto -> if (mutableState.value is LinkState.Connected) sendOwnPhoto()
 
                         Command.Ping -> if (mutableState.value is LinkState.Connected) {
                             send(Packet.create("orbit.ping", JSONObject().put("sentAt", System.currentTimeMillis())))

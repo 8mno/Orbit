@@ -32,6 +32,16 @@ pub struct DeviceStatus {
     pub updated_at: u64,
 }
 
+/// One line of the recent-activity feed shown in the window.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ActivityItem {
+    /// `connection`, `sent`, `received` or `failure`.
+    pub kind: String,
+    pub text: String,
+    /// Seconds since the Unix epoch.
+    pub at: u64,
+}
+
 /// Reply of the daemon's control socket to the `status` command.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -51,4 +61,7 @@ pub struct StatusReply {
     /// Device ids of paired devices that currently have an authenticated session.
     #[serde(default)]
     pub connected: Vec<String>,
+    /// Newest first.
+    #[serde(default)]
+    pub activity: Vec<ActivityItem>,
 }

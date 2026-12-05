@@ -15,6 +15,8 @@ object OrbitColors {
     val AccentDeep = Color(0xFF4F46E5)
     val Text = Color(0xFFEDEAF7)
     val TextMuted = Color(0xFF9B96B3)
+    val Online = Color(0xFF34D399)
+    val Warning = Color(0xFFFBBF24)
 }
 
 private val OrbitColorScheme = darkColorScheme(

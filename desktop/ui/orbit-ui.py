@@ -2,6 +2,7 @@
 """Lightweight GTK3 control window for the Orbit local-network daemon."""
 
 import json
+import math
 import os
 import re
 import shutil
@@ -16,7 +17,7 @@ from pathlib import Path
 import gi
 
 gi.require_version("Gtk", "3.0")
-from gi.repository import Gdk, GLib, Gtk
+from gi.repository import Gdk, GdkPixbuf, GLib, Gtk
 
 
 POLL_SECONDS = 3
@@ -71,6 +72,29 @@ button.suggested-action {
 }
 button.destructive-action {
   color: #fca5a5;
+}
+stacksidebar {
+  background: #100d1c;
+  border-radius: 12px;
+  border: 1px solid #2a2342;
+}
+stacksidebar row {
+  padding: 10px 14px;
+  color: #9b96b3;
+}
+stacksidebar row:selected {
+  background: #2e1f5e;
+  color: #edeaf7;
+}
+.hero {
+  background-color: #181428;
+  border: 1px solid #3b2d6b;
+  border-radius: 16px;
+}
+.big {
+  color: #edeaf7;
+  font-size: 22px;
+  font-weight: bold;
 }
 """
 
@@ -184,6 +208,85 @@ def download(url, target, progress=None):
             raise RuntimeError("download was incomplete")
 
 
+def photos_dir():
+    return config_dir() / "photos"
+
+
+def load_photo(key):
+    """The saved picture for "self" or a device id, or None."""
+    try:
+        return GdkPixbuf.Pixbuf.new_from_file(str(photos_dir() / (key + ".img")))
+    except GLib.Error:
+        return None
+
+
+def save_own_photo(source):
+    """Crops the chosen image to a square, scales it to 256 px and stores it as this computer's picture."""
+    pixbuf = GdkPixbuf.Pixbuf.new_from_file(source)
+    pixbuf = pixbuf.apply_embedded_orientation() or pixbuf
+    side = min(pixbuf.get_width(), pixbuf.get_height())
+    square = pixbuf.new_subpixbuf(
+        (pixbuf.get_width() - side) // 2, (pixbuf.get_height() - side) // 2, side, side
+    )
+    scaled = square.scale_simple(256, 256, GdkPixbuf.InterpType.BILINEAR)
+    directory = photos_dir()
+    directory.mkdir(parents=True, exist_ok=True)
+    temporary = directory / ".self.tmp"
+    scaled.savev(str(temporary), "jpeg", ["quality"], ["85"])
+    os.replace(temporary, directory / "self.img")
+
+
+def relative_time(seconds):
+    age = max(0, int(time.time() - seconds))
+    if age < 60:
+        return "just now"
+    if age < 3600:
+        return "{} min ago".format(age // 60)
+    if age < 86400:
+        return "{} h ago".format(age // 3600)
+    return "{} d ago".format(age // 86400)
+
+
+class Avatar(Gtk.DrawingArea):
+    """A round device picture, or the device's initial on a violet disc when there is no picture."""
+
+    def __init__(self, size):
+        super().__init__()
+        self.size = size
+        self.pixbuf = None
+        self.label = "?"
+        self.set_size_request(size, size)
+        self.set_valign(Gtk.Align.CENTER)
+        self.connect("draw", self.on_draw)
+
+    def set_content(self, pixbuf, name):
+        self.pixbuf = pixbuf
+        self.label = (name or "?").strip()[:1].upper() or "?"
+        self.queue_draw()
+
+    def on_draw(self, _widget, cr):
+        radius = self.size / 2
+        cr.arc(radius, radius, radius, 0, 2 * math.pi)
+        cr.clip()
+        if self.pixbuf is not None:
+            scaled = self.pixbuf.scale_simple(self.size, self.size, GdkPixbuf.InterpType.BILINEAR)
+            Gdk.cairo_set_source_pixbuf(cr, scaled, 0, 0)
+            cr.paint()
+        else:
+            cr.set_source_rgb(0.545, 0.361, 0.965)
+            cr.paint()
+            cr.set_source_rgb(0.93, 0.92, 0.97)
+            cr.select_font_face("Sans", 0, 1)
+            cr.set_font_size(self.size * 0.45)
+            extents = cr.text_extents(self.label)
+            cr.move_to(
+                radius - extents.width / 2 - extents.x_bearing,
+                radius - extents.height / 2 - extents.y_bearing,
+            )
+            cr.show_text(self.label)
+        return False
+
+
 def add_class(widget, name):
     widget.get_style_context().add_class(name)
 
@@ -206,7 +309,7 @@ def describe_device_status(report):
 class OrbitWindow(Gtk.Window):
     def __init__(self):
         super().__init__(title="Orbit")
-        self.set_default_size(720, 600)
+        self.set_default_size(940, 680)
         self.set_border_width(18)
         self.set_position(Gtk.WindowPosition.CENTER)
         self._rendered = None
@@ -217,8 +320,22 @@ class OrbitWindow(Gtk.Window):
         header.set_subtitle("Your devices, in sync")
         self.set_titlebar(header)
 
+        outer = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=18)
+        self.add(outer)
+
+        self.stack = Gtk.Stack()
+        self.stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
+        sidebar = Gtk.StackSidebar()
+        sidebar.set_stack(self.stack)
+        sidebar.set_size_request(160, -1)
+        outer.pack_start(sidebar, False, False, 0)
+
         root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
-        self.add(root)
+        outer.pack_start(root, True, True, 0)
+
+        home_page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
+        devices_page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
+        settings_page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
 
         status_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=7)
         status_card.set_border_width(16)
@@ -277,7 +394,7 @@ class OrbitWindow(Gtk.Window):
         self.missing_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         self.missing_card.set_border_width(16)
         add_class(self.missing_card, "card")
-        root.pack_start(self.missing_card, False, False, 0)
+        settings_page.pack_start(self.missing_card, False, False, 0)
 
         missing_heading = Gtk.Label(label="Missing on this computer")
         missing_heading.set_xalign(0)
@@ -300,7 +417,7 @@ class OrbitWindow(Gtk.Window):
         self.update_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         self.update_card.set_border_width(16)
         add_class(self.update_card, "card")
-        root.pack_start(self.update_card, False, False, 0)
+        settings_page.pack_start(self.update_card, False, False, 0)
 
         update_heading = Gtk.Label(label="Update available")
         update_heading.set_xalign(0)
@@ -323,7 +440,14 @@ class OrbitWindow(Gtk.Window):
         devices_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
         devices_card.set_border_width(16)
         add_class(devices_card, "card")
-        root.pack_start(devices_card, True, True, 0)
+        devices_page.pack_start(devices_card, True, True, 0)
+
+        self.build_home(home_page)
+        self.build_settings(settings_page)
+        self.stack.add_titled(home_page, "home", "Home")
+        self.stack.add_titled(devices_page, "devices", "Devices")
+        self.stack.add_titled(settings_page, "settings", "Settings")
+        root.pack_start(self.stack, True, True, 0)
 
         devices_heading = Gtk.Label(label="Paired devices")
         devices_heading.set_xalign(0)
@@ -378,6 +502,209 @@ class OrbitWindow(Gtk.Window):
         dialog.format_secondary_text(message)
         dialog.run()
         dialog.destroy()
+
+    def build_home(self, page):
+        hero = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        hero.set_border_width(18)
+        add_class(hero, "hero")
+        page.pack_start(hero, False, False, 0)
+        welcome = Gtk.Label(label="Welcome back")
+        welcome.set_xalign(0)
+        add_class(welcome, "big")
+        hero.pack_start(welcome, False, False, 0)
+        self.home_summary = Gtk.Label(label="Looking for your devices…")
+        self.home_summary.set_xalign(0)
+        add_class(self.home_summary, "muted")
+        hero.pack_start(self.home_summary, False, False, 0)
+
+        cards = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14)
+        page.pack_start(cards, False, False, 0)
+        self.home_pc = self.device_card(cards, "This computer")
+        self.home_phone = self.device_card(cards, "Paired phone")
+
+        actions_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        actions_card.set_border_width(16)
+        add_class(actions_card, "card")
+        page.pack_start(actions_card, False, False, 0)
+        actions_title = Gtk.Label(label="Quick actions")
+        actions_title.set_xalign(0)
+        add_class(actions_title, "title")
+        actions_card.pack_start(actions_title, False, False, 0)
+        actions = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        actions_card.pack_start(actions, False, False, 0)
+        self.home_target = None
+        self.home_send_files = Gtk.Button.new_with_label("Send files…")
+        self.home_send_files.connect("clicked", lambda _b: self.home_target and self.send_file(*self.home_target))
+        actions.pack_start(self.home_send_files, False, False, 0)
+        self.home_send_clipboard = Gtk.Button.new_with_label("Send clipboard")
+        self.home_send_clipboard.connect("clicked", lambda _b: self.home_target and self.send_clipboard(self.home_target[0]))
+        actions.pack_start(self.home_send_clipboard, False, False, 0)
+
+        activity_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        activity_card.set_border_width(16)
+        add_class(activity_card, "card")
+        page.pack_start(activity_card, True, True, 0)
+        activity_title = Gtk.Label(label="Recent activity")
+        activity_title.set_xalign(0)
+        add_class(activity_title, "title")
+        activity_card.pack_start(activity_title, False, False, 0)
+        self.activity_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        activity_card.pack_start(self.activity_box, False, False, 0)
+        self._activity_rendered = None
+
+    def device_card(self, parent, heading):
+        card = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14)
+        card.set_border_width(16)
+        add_class(card, "card")
+        parent.pack_start(card, True, True, 0)
+        avatar = Avatar(64)
+        card.pack_start(avatar, False, False, 0)
+        text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        card.pack_start(text, True, True, 0)
+        tag = Gtk.Label(label=heading)
+        tag.set_xalign(0)
+        add_class(tag, "accent")
+        text.pack_start(tag, False, False, 0)
+        name = Gtk.Label(label="—")
+        name.set_xalign(0)
+        add_class(name, "title")
+        text.pack_start(name, False, False, 0)
+        detail = Gtk.Label()
+        detail.set_xalign(0)
+        detail.set_line_wrap(True)
+        add_class(detail, "muted")
+        text.pack_start(detail, False, False, 0)
+        return {"avatar": avatar, "name": name, "detail": detail}
+
+    def build_settings(self, page):
+        card = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=16)
+        card.set_border_width(16)
+        add_class(card, "card")
+        page.pack_start(card, False, False, 0)
+        self.settings_avatar = Avatar(96)
+        self.settings_avatar.set_content(load_photo("self"), "Orbit")
+        card.pack_start(self.settings_avatar, False, False, 0)
+        column = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        card.pack_start(column, True, True, 0)
+        title = Gtk.Label(label="This computer's picture")
+        title.set_xalign(0)
+        add_class(title, "title")
+        column.pack_start(title, False, False, 0)
+        hint = Gtk.Label(label="Shown on your phone and here. Any image works; it is cropped to a square.")
+        hint.set_xalign(0)
+        hint.set_line_wrap(True)
+        add_class(hint, "muted")
+        column.pack_start(hint, False, False, 0)
+        buttons = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        column.pack_start(buttons, False, False, 0)
+        choose = Gtk.Button.new_with_label("Choose picture…")
+        choose.connect("clicked", self.choose_photo)
+        buttons.pack_start(choose, False, False, 0)
+        remove = Gtk.Button.new_with_label("Remove")
+        remove.connect("clicked", self.remove_photo)
+        buttons.pack_start(remove, False, False, 0)
+
+    def choose_photo(self, _button):
+        dialog = Gtk.FileChooserDialog(
+            title="Choose a picture for this computer",
+            transient_for=self,
+            action=Gtk.FileChooserAction.OPEN,
+        )
+        images = Gtk.FileFilter()
+        images.set_name("Images")
+        images.add_pixbuf_formats()
+        dialog.add_filter(images)
+        dialog.add_button("Cancel", Gtk.ResponseType.CANCEL)
+        dialog.add_button("Use picture", Gtk.ResponseType.OK)
+        response = dialog.run()
+        path = dialog.get_filename()
+        dialog.destroy()
+        if response != Gtk.ResponseType.OK or not path:
+            return
+        try:
+            save_own_photo(path)
+        except (GLib.Error, OSError) as error:
+            self.show_error("Could not use that picture: {}".format(error))
+            return
+        self.photos_changed()
+
+    def remove_photo(self, _button):
+        try:
+            (photos_dir() / "self.img").unlink()
+        except OSError:
+            pass
+        self.photos_changed()
+
+    def photos_changed(self):
+        self.settings_avatar.set_content(load_photo("self"), "Orbit")
+        self._rendered = None
+        self._activity_rendered = None
+
+        def worker():
+            try:
+                request("refresh-photo")
+            except (OSError, RuntimeError, ValueError):
+                pass  # Nobody connected: the phone gets the picture the next time it connects.
+
+        threading.Thread(target=worker, daemon=True).start()
+        self.refresh()
+
+    def update_home(self, status, paired, connected, reports):
+        name = str(status.get("deviceName", "This computer"))
+        self.home_pc["avatar"].set_content(load_photo("self"), name)
+        self.home_pc["name"].set_text(name)
+        self.home_pc["detail"].set_text("Online · port {}".format(status.get("port", "?")))
+
+        phone = paired[0] if paired else None
+        self.home_target = None
+        if phone is None:
+            self.home_phone["avatar"].set_content(None, "?")
+            self.home_phone["name"].set_text("No phone paired")
+            self.home_phone["detail"].set_text("Open Orbit on your phone to pair")
+            self.home_summary.set_text("Pair your phone to get started.")
+        else:
+            device_id = str(phone.get("deviceId", ""))
+            phone_name = str(phone.get("name", "Phone"))
+            is_connected = device_id in connected
+            self.home_phone["avatar"].set_content(load_photo(device_id), phone_name)
+            self.home_phone["name"].set_text(phone_name)
+            detail = "Online" if is_connected else "Offline"
+            extra = describe_device_status(reports.get(device_id) or {}) if is_connected else ""
+            self.home_phone["detail"].set_text(detail + (" · " + extra if extra else ""))
+            self.home_summary.set_text(
+                "Your devices are connected and ready." if is_connected else "Waiting for {} to connect.".format(phone_name)
+            )
+            if is_connected and DEVICE_ID_RE.fullmatch(device_id):
+                self.home_target = (device_id, phone_name)
+        self.home_send_files.set_sensitive(self.home_target is not None)
+        self.home_send_clipboard.set_sensitive(self.home_target is not None)
+
+        activity = status.get("activity") or []
+        signature = json.dumps(activity)
+        if signature != self._activity_rendered:
+            self._activity_rendered = signature
+            for child in self.activity_box.get_children():
+                self.activity_box.remove(child)
+            if not activity:
+                empty = Gtk.Label(label="Nothing yet. Files you send or receive show up here.")
+                empty.set_xalign(0)
+                add_class(empty, "muted")
+                self.activity_box.pack_start(empty, False, False, 0)
+            markers = {"connection": "●", "sent": "↑", "received": "↓", "failure": "!"}
+            for entry in activity[:6]:
+                row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+                marker = Gtk.Label(label=markers.get(entry.get("kind"), "•"))
+                add_class(marker, "accent")
+                row.pack_start(marker, False, False, 0)
+                text = Gtk.Label(label=str(entry.get("text", "")))
+                text.set_xalign(0)
+                text.set_ellipsize(3)
+                row.pack_start(text, True, True, 0)
+                when = Gtk.Label(label=relative_time(entry.get("at", 0)))
+                add_class(when, "muted")
+                row.pack_end(when, False, False, 0)
+                self.activity_box.pack_start(row, False, False, 0)
+            self.activity_box.show_all()
 
     def check_requirements(self):
         """Asks orbit-doctor which optional packages are missing and shows the install command."""
@@ -715,6 +1042,7 @@ class OrbitWindow(Gtk.Window):
                 str(report.get("deviceId", "")): report
                 for report in (status.get("deviceStatus") or [])
             }
+            self.update_home(status, paired, connected, reports)
             signature = json.dumps([paired, sorted(connected), reports], sort_keys=True)
             if signature != self._rendered:
                 self._rendered = signature

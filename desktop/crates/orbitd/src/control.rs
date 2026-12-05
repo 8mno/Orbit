@@ -28,13 +28,17 @@ pub async fn handle_control(state: Arc<State>, mut stream: UnixStream) -> Result
                             .and_then(|v| v.to_str())
                             .unwrap_or("file")
                             .to_string();
+                        state.log_activity("sent", format!("Sent {name}"));
                         tokio::spawn(crate::notification::notify_local(
                             "File sent".to_string(),
                             format!("{name} reached your phone"),
                         ));
                         ok()
                     }
-                    Err(message) => error(&message),
+                    Err(message) => {
+                        state.log_activity("failure", format!("Could not send a file: {message}"));
+                        error(&message)
+                    }
                 }
             }
             _ => error("usage: send-file <device id> <path>"),
@@ -52,6 +56,17 @@ pub async fn handle_control(state: Arc<State>, mut stream: UnixStream) -> Result
                 Err(message) => error(&message),
             },
             Err(message) => error(&message),
+        }
+    } else if command == "refresh-photo" {
+        // The window saved a new picture; push it to every connected phone.
+        match crate::photo::own_packet() {
+            Some(packet) => {
+                for device in state.status().connected {
+                    let _ = state.send_to_device(&device, packet.clone()).await;
+                }
+                ok()
+            }
+            None => error("no photo has been chosen"),
         }
     } else if let Some(arguments) = command.strip_prefix("remote ") {
         let mut parts = arguments.splitn(3, ' ');
