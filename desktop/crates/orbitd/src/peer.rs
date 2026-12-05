@@ -14,7 +14,7 @@ use tokio_rustls::TlsAcceptor;
 
 use crate::clipboard::{write_text, MAX_CLIPBOARD_BYTES};
 use crate::state::State;
-use crate::transfer::{IncomingTransfer, MAX_FILE_SIZE};
+use crate::transfer::IncomingTransfer;
 
 pub type BoxError = Box<dyn Error + Send + Sync>;
 
@@ -238,13 +238,15 @@ where
                 "orbit.file.offer" if trusted => {
                     let transfer_id = packet.body["transferId"].as_str().unwrap_or("");
                     let name = packet.body["name"].as_str().unwrap_or("");
-                    let size = packet.body["size"].as_u64().unwrap_or(MAX_FILE_SIZE + 1);
+                    let size = packet.body["size"].as_u64();
                     let sha256 = packet.body["sha256"].as_str().unwrap_or("");
                     let file_key = packet.body["fileKey"].as_str().unwrap_or("");
-                    let response = if transfers.len() >= 2 {
-                        Err("too many active file transfers".to_string())
-                    } else {
-                        IncomingTransfer::create(transfer_id, name, size, sha256, file_key).await
+                    let response = match size {
+                        _ if transfers.len() >= 2 => Err("too many active file transfers".to_string()),
+                        None => Err("missing file size".to_string()),
+                        Some(size) => {
+                            IncomingTransfer::create(transfer_id, name, size, sha256, file_key).await
+                        }
                     };
                     match response {
                         Ok(transfer) => {

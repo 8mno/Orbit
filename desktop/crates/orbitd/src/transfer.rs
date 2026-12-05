@@ -11,7 +11,6 @@ use tokio::time::timeout;
 use crate::state::State;
 
 pub const CHUNK_SIZE: usize = 128 * 1024;
-pub const MAX_FILE_SIZE: u64 = 2 * 1024 * 1024 * 1024;
 /// Linux allows 255 bytes per file name; leave room for a ` (n)` collision suffix.
 const MAX_NAME_BYTES: usize = 200;
 /// The Android side rejects offers whose name is longer than this many characters.
@@ -39,9 +38,6 @@ impl IncomingTransfer {
         file_key: &str,
     ) -> Result<Self, String> {
         validate_transfer_id(transfer_id)?;
-        if size > MAX_FILE_SIZE {
-            return Err("file exceeds the 2 GiB transfer limit".into());
-        }
         if !sha256.is_empty() && !is_sha256_hex(sha256) {
             return Err("invalid SHA-256 digest".into());
         }
@@ -64,9 +60,6 @@ impl IncomingTransfer {
         file_key: &str,
     ) -> Result<Self, String> {
         validate_transfer_id(transfer_id)?;
-        if size > MAX_FILE_SIZE {
-            return Err("file exceeds the 2 GiB transfer limit".into());
-        }
         if !sha256.is_empty() && !is_sha256_hex(sha256) {
             return Err("invalid SHA-256 digest".into());
         }
@@ -259,9 +252,6 @@ pub async fn send_file(state: &State, device_id: &str, source: &Path) -> Result<
     let metadata = fs::metadata(source).await.map_err(|e| e.to_string())?;
     if !metadata.is_file() {
         return Err("source is not a regular file".into());
-    }
-    if metadata.len() > MAX_FILE_SIZE {
-        return Err("file exceeds the 2 GiB transfer limit".into());
     }
     let name = source
         .file_name()

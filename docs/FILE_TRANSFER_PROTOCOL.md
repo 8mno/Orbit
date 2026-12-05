@@ -4,7 +4,7 @@ This document defines the file-transfer packet contract used by the Android and 
 
 ## Limits
 
-- Maximum file size: 2 GiB per transfer.
+- No maximum file size; only free disk space limits a transfer.
 - Chunk payload: at most 128 KiB raw bytes.
 - Chunks must arrive in strictly increasing offset order, starting at zero.
 - The sender includes a SHA-256 digest in the offer.

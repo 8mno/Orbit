@@ -240,8 +240,8 @@ Desktop: a page with a second-level list on the left (General, Appearance, Devic
 
 | Section | Items |
 |---|---|
-| General | This device name; Launch on startup (desktop autostart entry; Android: start after reboot - New); Minimize to tray (desktop; Android: foreground notification); Language (System, English, Arabic); Check for updates (automatic, on/off) |
-| Appearance | Theme: Dark (default; Light is an open question); Accent: violet fixed for now; Compact density (desktop) |
+| General | This device name; Launch on startup (desktop autostart entry; Android: start after reboot - New); Minimize to tray (desktop; Android: foreground notification); Check for updates (automatic, on/off) |
+| Appearance | Dark theme only; Compact density (desktop); accent is fixed violet |
 | Devices | Default device; Auto-reconnect; Reconnect interval |
 | Features | Enable/disable File transfer, Clipboard, Notifications, Remote control globally |
 | Files | Save location (Downloads/Orbit default); Ask before accepting / Auto-accept from paired; Open folder when finished; Keep history (30 days / 1 year / never) |
@@ -289,7 +289,6 @@ Desktop shows these as a transient popup window plus a notification; Android as 
 | Connection lost | "Connection lost. Reconnecting..." (auto) | Reconnect now |
 | Pairing rejected / timeout | "Pairing was declined." / "Pairing timed out." | Try again |
 | Transfer failed | "Couldn't send <file>: <reason>." | Retry |
-| File too large | "<file> is larger than the 2 GiB limit." (limit is an open question) | OK |
 | Disk full | "Not enough space to receive <file>." | OK |
 | Daemon not running (desktop) | "Orbit service isn't running." | Start |
 | Missing system package (desktop) | "xclip is needed for clipboard sync." | Copy install command |
@@ -352,10 +351,10 @@ Each phase ends with CI green and a release; each screen is checked against this
 - Uses only tokens and shared components.
 - Strings match sections 4 and 5.
 
-## 10. Open questions
-1. File size limit: the mockup says 10 GB, the app enforces 2 GiB; raise it to 10 GB (needs testing for disk/RAM on the old PC; streaming already avoids loading files into memory) or correct the mockup text to 2 GB (needs testing on the old PC's disk and RAM).
-2. Tray icon on XFCE: the mockup has "Minimize to tray"; it needs `libayatana-appindicator` and an XFCE status-notifier plugin. Confirm and I will verify on Mint 21.3 before building it
-3. Light theme: dark only, or add light later?
-4. Language: Arabic UI strings (including right-to-left layout) now or later?
-5. Launch at login on the PC and start after reboot on the phone: on by default or off?
-6. Screen mirroring quality target: smooth (higher CPU on the old PC) or lightweight (about 10 fps)?
+## 10. Decisions (confirmed by the owner)
+1. **File size: unlimited.** The 2 GiB cap is removed; the UI text says "Supports all file types" with no size line. Only free disk space limits a transfer; a full disk fails the transfer with "Not enough space to receive <file>" (a pre-check using the offered size is a later improvement).
+2. **Tray icon: yes.** Minimize to tray on desktop; availability on XFCE (Mint 21.3) is verified before it is built, with a clean fallback to window-only if the indicator library is missing.
+3. **Theme: dark only.** No light theme and no theme switcher; Appearance page keeps density and the (fixed) accent preview.
+4. **Language: English only.** No Arabic or right-to-left work; the Language row is removed from Settings.
+5. **Autostart: on by default** (desktop launch on startup, Android start after reboot), both toggleable.
+6. **Screen mirroring: smooth.** Target 30 fps with adaptive quality that drops resolution before frame rate; hardware H.264 (MediaCodec) on the phone if the old PC can decode it cheaply, otherwise JPEG tiles. To be benchmarked on the real PC before committing to a codec.
