@@ -72,6 +72,9 @@ fun ConnectScreen(controller: LinkController) {
     val sendFileLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
         uris.forEach(controller::sendFile)
     }
+    val pickPhotoLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        uri?.let(controller::setOwnPhoto)
+    }
     val notificationPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
     val context = LocalContext.current
     val discovery = remember { DesktopDiscovery(context) }
@@ -109,7 +112,12 @@ fun ConnectScreen(controller: LinkController) {
             .padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        Text("Orbit", style = MaterialTheme.typography.headlineLarge, color = MaterialTheme.colorScheme.onBackground)
+        HomeSection(
+            controller = controller,
+            state = state,
+            onPickPhoto = { pickPhotoLauncher.launch("image/*") },
+            onSendFiles = { sendFileLauncher.launch("*/*") },
+        )
 
         Panel("Setup") {
             SetupRow(setup.paired, "Pair with your desktop")

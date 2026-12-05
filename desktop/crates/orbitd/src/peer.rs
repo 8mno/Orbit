@@ -55,6 +55,10 @@ where
     };
     if trusted {
         state.register_connection(device_id.clone(), outbound_tx.clone());
+        state.log_activity(
+            "connection",
+            format!("Connected to {}", paired_name(state, &device_id)),
+        );
         tokio::spawn(crate::notification::notify_local(
             "Orbit connected".to_string(),
             format!("Linked to {}", paired_name(state, &device_id)),
@@ -73,6 +77,9 @@ where
     send(stream, &identity).await?;
     if trusted {
         send_desktop_status(state, stream).await?;
+        if let Some(photo) = crate::photo::own_packet() {
+            send(stream, &photo).await?;
+        }
     }
 
     let mut reader = PacketReader::new();
@@ -121,6 +128,9 @@ where
                         trusted = true;
                         state.register_connection(device_id.clone(), outbound_tx.clone());
                         send_desktop_status(state, stream).await?;
+                        if let Some(photo) = crate::photo::own_packet() {
+                            send(stream, &photo).await?;
+                        }
                     } else {
                         return Ok(());
                     }
@@ -184,6 +194,11 @@ where
                         ),
                     };
                     send(stream, &response).await?;
+                }
+                "orbit.device.photo" if trusted => {
+                    if let Err(error) = crate::photo::save_peer(&device_id, &packet.body) {
+                        eprintln!("orbitd: ignored photo from {device_id}: {error}");
+                    }
                 }
                 "orbit.remote.input" if trusted => {
                     let response = if !state.remote_control_enabled() {
@@ -300,6 +315,13 @@ where
                                 device_id,
                                 path.display()
                             );
+                            state.log_activity(
+                                "received",
+                                format!(
+                                    "Received {}",
+                                    path.file_name().and_then(|v| v.to_str()).unwrap_or("file")
+                                ),
+                            );
                             tokio::spawn(crate::notification::notify_local(
                                 "File received".to_string(),
                                 format!(
@@ -390,6 +412,10 @@ impl Drop for ConnectionGuard {
         {
             self.state.cancel_transfers_for_device(&self.device_id);
             if self.state.is_trusted_device(&self.device_id) {
+                self.state.log_activity(
+                    "connection",
+                    format!("{} disconnected", paired_name(&self.state, &self.device_id)),
+                );
                 tokio::spawn(crate::notification::notify_local(
                     "Orbit disconnected".to_string(),
                     format!(

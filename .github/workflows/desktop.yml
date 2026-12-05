@@ -19,7 +19,7 @@ jobs:
       - name: Install GTK runtime and Debian packaging tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y dpkg-dev python3-gi gir1.2-gtk-3.0
+          sudo apt-get install -y dpkg-dev python3-gi gir1.2-gtk-3.0 xvfb
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: desktop
@@ -29,6 +29,18 @@ jobs:
       - run: cargo build --release --workspace
       - name: Check desktop UI syntax
         run: PYTHONPYCACHEPREFIX=/tmp/orbit-pycache python3 -m py_compile ui/orbit-ui.py
+      - name: Open the desktop window against a real daemon
+        run: |
+          work="$(mktemp -d)"
+          export ORBIT_CONFIG_DIR="$work/config" XDG_RUNTIME_DIR="$work/run"
+          mkdir -p "$ORBIT_CONFIG_DIR" "$XDG_RUNTIME_DIR"
+          target/release/orbitd --port 17999 > "$work/daemon.log" 2>&1 &
+          daemon=$!
+          sleep 2
+          timeout 8 xvfb-run -a python3 ui/orbit-ui.py > "$work/ui.log" 2>&1 || test $? -eq 124
+          kill "$daemon" || true
+          cat "$work/ui.log"
+          if grep -Eq "Traceback|CRITICAL|Error" "$work/ui.log"; then echo "window reported errors"; exit 1; fi
       - name: Build Debian package
         run: ../scripts/build-deb.sh "$GITHUB_WORKSPACE/dist"
       - name: Validate Debian package
