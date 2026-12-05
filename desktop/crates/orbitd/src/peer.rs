@@ -242,10 +242,13 @@ where
                     let sha256 = packet.body["sha256"].as_str().unwrap_or("");
                     let file_key = packet.body["fileKey"].as_str().unwrap_or("");
                     let response = match size {
-                        _ if transfers.len() >= 2 => Err("too many active file transfers".to_string()),
+                        _ if transfers.len() >= 2 => {
+                            Err("too many active file transfers".to_string())
+                        }
                         None => Err("missing file size".to_string()),
                         Some(size) => {
-                            IncomingTransfer::create(transfer_id, name, size, sha256, file_key).await
+                            IncomingTransfer::create(transfer_id, name, size, sha256, file_key)
+                                .await
                         }
                     };
                     match response {
