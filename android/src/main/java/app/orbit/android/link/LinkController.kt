@@ -87,7 +87,6 @@ private data class ReceivingFile(
     val startedAt: Long = System.currentTimeMillis(),
     var lastStatusAt: Long = 0,
 )
-private const val MAX_TRANSFER_SIZE = 2L * 1024 * 1024 * 1024
 private const val FILE_CHUNK_SIZE = 128 * 1024
 private const val STATUS_INTERVAL_MS = 500L
 private val SHA256_PATTERN = Regex("[0-9a-fA-F]{64}")
@@ -468,11 +467,9 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
                     val count = input.read(buffer)
                     if (count < 0) break
                     size += count
-                    if (size > MAX_TRANSFER_SIZE) throw IOException("File exceeds the 2 GiB transfer limit")
                 }
             } ?: throw IOException("Cannot open selected file")
         }
-        if (size > MAX_TRANSFER_SIZE) throw IOException("File exceeds the 2 GiB transfer limit")
         val fileKey = MessageDigest.getInstance("SHA-256").digest("$name:$size".toByteArray()).joinToString("") { "%02x".format(it) }
         OutgoingFile(UUID.randomUUID().toString(), uri, name, size, fileKey)
     }
@@ -730,7 +727,7 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
                                     )
                                     if (offer.transferId.isBlank() || offer.transferId.length > 64 ||
                                         offer.name.isBlank() || offer.name.length > 128 ||
-                                        offer.size !in 0..MAX_TRANSFER_SIZE ||
+                                        offer.size < 0 ||
                                         (offer.sha256.isNotEmpty() && !offer.sha256.matches(SHA256_PATTERN))) {
                                         send(Packet.create("orbit.file.reject", JSONObject()
                                             .put("transferId", offer.transferId)

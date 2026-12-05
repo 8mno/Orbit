@@ -18,7 +18,7 @@ Implemented:
 - Debian package build for Linux Mint, including a systemd user service and XDG autostart.
 - Desktop DNS-SD/mDNS advertisement as `_orbit._tcp.local.` and Android nearby-desktop discovery.
 - Android connected-device foreground service and capped exponential-backoff reconnection.
-- Two-way file transfer implementation in PR #6: Android file picker and save prompt, desktop `orbitctl send-file`, 128 KiB chunks, 2 GiB cap, SHA-256 verification, and temporary-file cleanup.
+- Two-way file transfer implementation in PR #6: Android file picker and save prompt, desktop `orbitctl send-file`, 128 KiB chunks, no size cap, SHA-256 verification, and temporary-file cleanup.
 - Explicit two-way text clipboard sync, limited to 128 KiB.
 - Android notification forwarding to Linux after Notification Access is enabled; Linux can send notifications to Android manually with `orbitctl notify`.
 - Battery, OS, model, and storage telemetry exchanged between paired devices.

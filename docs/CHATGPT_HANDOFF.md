@@ -121,7 +121,7 @@ Implemented in open PR #6 on `feature/orbit-phase-2-file-transfer-v2`:
 - Android can select and send a file to the paired Linux desktop.
 - Linux desktop can send a file to Android with `orbitctl send-file <device-id> <path>`.
 - Desktop receives into `~/Downloads/Orbit/`; Android uses the Storage Access Framework and asks the user to choose a destination for desktop-originated files.
-- Transfer protocol uses offers, explicit accept/reject, 128 KiB chunks, ordered offsets, a 2 GiB cap, temporary files, and SHA-256 integrity verification.
+- Transfer protocol uses offers, explicit accept/reject, 128 KiB chunks, ordered offsets, no size cap, temporary files, and SHA-256 integrity verification.
 - Desktop outbound packet delivery uses a bounded channel to apply backpressure instead of buffering an entire file in memory.
 - Desktop CLI waits for phone acceptance and final integrity result.
 - Tests cover safe filenames, bounded transfer IDs, chunk ordering, SHA-256 verification, and server-initiated packets on paired sessions.
