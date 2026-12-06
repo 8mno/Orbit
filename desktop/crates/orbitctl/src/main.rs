@@ -5,7 +5,7 @@ use std::process::ExitCode;
 use orbit_core::{paths, StatusReply};
 
 const USAGE: &str =
-    "usage: orbitctl status | doctor | accept | reject | unpair <device id> | send-file <device id> <path> | send-clipboard <device id> | notify <device-id> <title> <message> | remote-enable | remote-disable | remote <device-id> back|home|tap <x> <y>|swipe <x1> <y1> <x2> <y2> [duration]|text <text>";
+    "usage: orbitctl status | doctor | accept | reject | unpair <device id> | send-file <device id> <path> | send-clipboard <device id> | send-text <device id> <text> | notify <device-id> <title> <message> | remote-enable | remote-disable | remote <device-id> back|home|tap <x> <y>|swipe <x1> <y1> <x2> <y2> [duration]|text <text>";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -35,6 +35,13 @@ fn main() -> ExitCode {
             &format!("send-clipboard {id}"),
             "Clipboard queued for the paired device.",
         ),
+        ["send-text", id, text @ ..] if !text.is_empty() => {
+            let payload = serde_json::Value::String(text.join(" ")).to_string();
+            command(
+                &format!("send-text {id} {payload}"),
+                "Text sent to the paired device.",
+            )
+        }
         ["notify", id, title, text @ ..] => {
             let title = title.replace(['\n', '\r', '\t'], " ");
             let message = text.join(" ").replace(['\n', '\r', '\t'], " ");

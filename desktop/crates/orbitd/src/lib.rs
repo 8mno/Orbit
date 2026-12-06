@@ -8,6 +8,7 @@ pub mod peer;
 pub mod photo;
 pub mod remote_input;
 pub mod session;
+pub mod share;
 pub mod state;
 pub mod transfer;
 

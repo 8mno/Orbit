@@ -112,6 +112,7 @@ private sealed interface Command {
     data class AcceptIncomingFile(val uri: Uri?) : Command
     data object RejectIncomingFile : Command
     data object SendClipboard : Command
+    data class SendText(val text: String) : Command
     data class SendRemoteInput(val body: JSONObject) : Command
     data class SendNotification(val packageName: String, val title: String, val text: String, val postedAt: Long) : Command
     data class FileSendFailed(val transferId: String, val message: String) : Command
@@ -363,6 +364,22 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
     }
     fun rejectIncomingFile() = post(Command.RejectIncomingFile)
     fun sendClipboard() = post(Command.SendClipboard)
+
+    private val mutableShareStatus = MutableStateFlow<String?>(null)
+    val shareStatus: StateFlow<String?> = mutableShareStatus.asStateFlow()
+
+    /** Text handed to Orbit from the Android share sheet, waiting for the user to confirm sending. */
+    private val mutableSharedText = MutableStateFlow<String?>(null)
+    val sharedText: StateFlow<String?> = mutableSharedText.asStateFlow()
+
+    fun offerSharedText(text: String?) {
+        mutableSharedText.value = text?.take(MAX_CLIPBOARD_BYTES)
+    }
+
+    fun sendText(text: String) {
+        mutableShareStatus.value = null
+        post(Command.SendText(text))
+    }
     fun sendRemoteInput(action: String, dx: Int = 0, dy: Int = 0, button: Int = 1) =
         post(Command.SendRemoteInput(JSONObject().put("action", action).put("dx", dx).put("dy", dy).put("button", button)))
 
@@ -705,6 +722,36 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
                                         .put("reason", "Clipboard exceeds 128 KiB")))
                                 }
                             }
+                            "orbit.share.text" -> {
+                                val text = packet.body.optString("text")
+                                val peerName = (mutableState.value as? LinkState.Connected)?.peer?.deviceName ?: "your PC"
+                                if (text.isNotEmpty() && text.toByteArray(Charsets.UTF_8).size <= MAX_CLIPBOARD_BYTES) {
+                                    val manager = appContext.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                    manager.setPrimaryClip(ClipData.newPlainText("Orbit", text))
+                                    val link = text.trim().takeIf {
+                                        (it.startsWith("https://") || it.startsWith("http://")) && it.none(Char::isWhitespace)
+                                    }
+                                    notifier.notify(
+                                        if (link != null) "Link from $peerName" else "Text from $peerName",
+                                        if (link != null) "Tap to open. Also copied to the clipboard." else text.take(200),
+                                        link = link,
+                                    )
+                                    logActivity(ActivityKind.FileReceived, if (link != null) "Received a link" else "Received text")
+                                    send(Packet.create("orbit.share.result", JSONObject().put("ok", true)))
+                                } else {
+                                    send(Packet.create("orbit.share.result", JSONObject()
+                                        .put("ok", false)
+                                        .put("reason", "Text is empty or exceeds 128 KiB")))
+                                }
+                            }
+                            "orbit.share.result" -> {
+                                mutableShareStatus.value = if (packet.body.optBoolean("ok")) {
+                                    "Sent to your PC."
+                                } else {
+                                    packet.body.optString("reason", "Could not send")
+                                }
+                                if (packet.body.optBoolean("ok")) logActivity(ActivityKind.FileSent, "Sent text")
+                            }
                             "orbit.clipboard.result" -> {
                                 mutableClipboardStatus.value = if (packet.body.optBoolean("ok")) {
                                     "Clipboard sent to desktop"
@@ -1024,6 +1071,20 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
                                 send(Packet.create("orbit.clipboard.set", JSONObject().put("text", text)))
                                 mutableClipboardStatus.value = "Sending clipboard…"
                             }
+                        }
+
+                        is Command.SendText -> if (mutableState.value is LinkState.Connected) {
+                            val text = event.command.text
+                            if (text.isBlank()) {
+                                mutableShareStatus.value = "Nothing to send"
+                            } else if (text.toByteArray(Charsets.UTF_8).size > MAX_CLIPBOARD_BYTES) {
+                                mutableShareStatus.value = "Text exceeds the 128 KiB limit"
+                            } else {
+                                send(Packet.create("orbit.share.text", JSONObject().put("text", text)))
+                                mutableShareStatus.value = "Sending…"
+                            }
+                        } else {
+                            mutableShareStatus.value = "Connect to your PC first"
                         }
 
                         is Command.FileSendFailed -> {

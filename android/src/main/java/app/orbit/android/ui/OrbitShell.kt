@@ -73,6 +73,8 @@ fun OrbitShell(controller: LinkController) {
     val tab = OrbitTab.valueOf(tabName)
 
     LaunchedEffect(Unit) { controller.autoConnect() }
+    val sharedText by controller.sharedText.collectAsState()
+    LaunchedEffect(sharedText) { if (sharedText != null) page = "share" }
     var setup by remember { mutableStateOf(readSetupStatus(context, controller.trust.all().isNotEmpty())) }
     LaunchedEffect(Unit) {
         // Permissions are granted on other screens, so check again while this one is open.
@@ -157,7 +159,7 @@ fun OrbitShell(controller: LinkController) {
                     page == "clipboard" -> ClipboardScreen(controller, state, nav)
                     page == "notifications" -> NotificationsScreen(state, setup, nav)
                     page == "remote" -> RemoteScreen(controller, state, setup, nav)
-                    page == "share" -> ShareScreen(state, nav)
+                    page == "share" -> ShareScreen(controller, state, nav)
                     page.startsWith("device/") -> DeviceDetailScreen(controller, state, page.removePrefix("device/"), nav)
                     page == "settings" -> SettingsHomeScreen(nav)
                     page.startsWith("settings/") -> SettingsPageScreen(page.removePrefix("settings/"), controller, setup, nav)

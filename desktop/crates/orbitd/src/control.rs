@@ -43,6 +43,32 @@ pub async fn handle_control(state: Arc<State>, mut stream: UnixStream) -> Result
             }
             _ => error("usage: send-file <device id> <path>"),
         }
+    } else if let Some(arguments) = command.strip_prefix("send-text ") {
+        // `send-text <device id> <JSON string>`: the JSON string keeps newlines on one line.
+        let (device_id, payload) = arguments.split_once(' ').unwrap_or(("", ""));
+        match serde_json::from_str::<String>(payload) {
+            Ok(text) if !text.is_empty() && text.len() <= crate::clipboard::MAX_CLIPBOARD_BYTES => {
+                match state
+                    .send_to_device(
+                        device_id,
+                        Packet::new("orbit.share.text", json!({ "text": text })),
+                    )
+                    .await
+                {
+                    Ok(()) => {
+                        let kind = if crate::share::is_link(&text) {
+                            "a link"
+                        } else {
+                            "text"
+                        };
+                        state.log_activity("sent", format!("Sent {kind}"));
+                        ok()
+                    }
+                    Err(message) => error(&message),
+                }
+            }
+            _ => error("usage: send-text <device id> <JSON string up to 128 KiB>"),
+        }
     } else if let Some(device_id) = command.strip_prefix("send-clipboard ") {
         match read_text().await {
             Ok(text) => match state
