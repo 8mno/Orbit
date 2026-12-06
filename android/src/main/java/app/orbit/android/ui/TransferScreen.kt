@@ -28,6 +28,7 @@ import app.orbit.android.ui.theme.OrbitColors
 fun TransferScreen(controller: LinkController, state: LinkState, nav: Nav, onSendFiles: () -> Unit) {
     val connected = state is LinkState.Connected
     val transferStatus by controller.transferStatus.collectAsState()
+    val progress by controller.transferProgress.collectAsState()
     val incomingOffer by controller.incomingFileOffer.collectAsState()
     val activity by controller.activity.collectAsState()
     var tab by rememberSaveable { mutableIntStateOf(0) }
@@ -48,7 +49,18 @@ fun TransferScreen(controller: LinkController, state: LinkState, nav: Nav, onSen
                 OrbitCard {
                     SectionTitle("Current transfer")
                     Text(status, color = OrbitColors.Text)
-                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = OrbitColors.Accent, trackColor = OrbitColors.Border)
+                    val info = progress
+                    if (info != null && info.total > 0) {
+                        LinearProgressIndicator(
+                            progress = { (info.done.toFloat() / info.total).coerceIn(0f, 1f) },
+                            modifier = Modifier.fillMaxWidth(),
+                            color = OrbitColors.Accent,
+                            trackColor = OrbitColors.Border,
+                        )
+                        Muted("${formatBytes(info.done)} of ${formatBytes(info.total)} · ${formatBytes(info.bytesPerSecond)}/s")
+                    } else {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = OrbitColors.Accent, trackColor = OrbitColors.Border)
+                    }
                 }
             }
         }

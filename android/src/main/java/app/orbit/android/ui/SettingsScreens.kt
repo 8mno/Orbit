@@ -115,6 +115,13 @@ fun SettingsPageScreen(id: String, controller: LinkController, setup: SetupStatu
                     if (nameMessage.startsWith("That")) ErrorBanner(nameMessage) else Text(nameMessage, color = OrbitColors.AccentLight)
                 }
             }
+            var startOnBoot by remember { mutableStateOf(controller.startOnBoot) }
+            OrbitCard {
+                ToggleRow("Start when the phone restarts", "Orbit reconnects to your PC by itself after a reboot or an update.", startOnBoot, {
+                    startOnBoot = it
+                    controller.startOnBoot = it
+                })
+            }
         }
         "files" -> {
             ScreenHeader("Files", nav.back)

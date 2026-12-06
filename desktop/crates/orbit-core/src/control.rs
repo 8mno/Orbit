@@ -42,6 +42,22 @@ pub struct ActivityItem {
     pub at: u64,
 }
 
+/// A file transfer that is currently running, in either direction.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TransferProgress {
+    pub id: String,
+    pub device_id: String,
+    pub name: String,
+    /// `sending` or `receiving`.
+    pub direction: String,
+    pub done: u64,
+    pub total: u64,
+    /// Average speed since the transfer (or its resumed part) started.
+    #[serde(default)]
+    pub bytes_per_second: u64,
+}
+
 /// Reply of the daemon's control socket to the `status` command.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -64,4 +80,7 @@ pub struct StatusReply {
     /// Newest first.
     #[serde(default)]
     pub activity: Vec<ActivityItem>,
+    /// File transfers in progress right now.
+    #[serde(default)]
+    pub transfers: Vec<TransferProgress>,
 }
