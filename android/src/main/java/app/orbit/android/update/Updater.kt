@@ -17,7 +17,23 @@ private const val LATEST_RELEASE_URL = "https://api.github.com/repos/8mno/Orbit/
 private const val APK_ASSET = "orbit-android.apk"
 
 /** A published Orbit release. [build] is its version code: major * 1,000,000 + minor * 1,000 + patch. */
-data class UpdateInfo(val version: String, val build: Long, val apkUrl: String, val sizeBytes: Long)
+data class UpdateInfo(
+    val version: String,
+    val build: Long,
+    val apkUrl: String,
+    val sizeBytes: Long,
+    val notes: String = "",
+    val sumsUrl: String? = null,
+)
+
+private const val SUMS_ASSET = "SHA256SUMS"
+
+/** The hex digest listed for [fileName] in the text of a `sha256sum` file, or null. */
+fun checksumFor(sums: String, fileName: String): String? =
+    sums.lineSequence()
+        .map { it.trim().split(Regex("\\s+"), limit = 2) }
+        .firstOrNull { it.size == 2 && it[1].trimStart('*') == fileName }
+        ?.get(0)?.lowercase()?.takeIf { Regex("[0-9a-f]{64}").matches(it) }
 
 /** Reads a GitHub "latest release" document; null when it has no Android APK or a readable build number. */
 fun parseLatestRelease(json: String): UpdateInfo? {
@@ -26,11 +42,20 @@ fun parseLatestRelease(json: String): UpdateInfo? {
     val (major, minor, patch) = parts.drop(1).map { it.toLongOrNull() ?: return null }
     val build = major * 1_000_000 + minor * 1_000 + patch
     val assets = release.optJSONArray("assets") ?: return null
+    var sumsUrl: String? = null
+    for (i in 0 until assets.length()) {
+        val asset = assets.getJSONObject(i)
+        if (asset.optString("name") == SUMS_ASSET) {
+            sumsUrl = asset.optString("browser_download_url").takeIf { it.startsWith("https://") }
+        }
+    }
     for (i in 0 until assets.length()) {
         val asset = assets.getJSONObject(i)
         if (asset.optString("name") == APK_ASSET) {
             val url = asset.optString("browser_download_url")
-            if (url.startsWith("https://")) return UpdateInfo("$major.$minor.$patch", build, url, asset.optLong("size"))
+            if (url.startsWith("https://")) {
+                return UpdateInfo("$major.$minor.$patch", build, url, asset.optLong("size"), release.optString("body").trim(), sumsUrl)
+            }
         }
     }
     return null
@@ -96,6 +121,7 @@ class Updater(context: Context) {
                 }
             }
             if (total > 0 && done != total) throw IOException("Download was incomplete")
+            verify(info, target)
             target
         } catch (e: Exception) {
             target.delete()
@@ -103,6 +129,32 @@ class Updater(context: Context) {
         } finally {
             connection.disconnect()
         }
+    }
+
+    /** Compares the APK with the release's SHA256SUMS when the release has one. */
+    private fun verify(info: UpdateInfo, apk: File) {
+        val sumsUrl = info.sumsUrl ?: return
+        val connection = (URL(sumsUrl).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 10_000
+            readTimeout = 15_000
+        }
+        val expected = try {
+            if (connection.responseCode != 200) throw IOException("Could not fetch the checksum file (${connection.responseCode})")
+            checksumFor(connection.inputStream.bufferedReader().use { it.readText() }, APK_ASSET)
+        } finally {
+            connection.disconnect()
+        } ?: throw IOException("The release has no checksum for the app")
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+        apk.inputStream().use { input ->
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                val n = input.read(buffer)
+                if (n < 0) break
+                digest.update(buffer, 0, n)
+            }
+        }
+        val actual = digest.digest().joinToString("") { "%02x".format(it) }
+        if (actual != expected) throw IOException("The download is corrupted (checksum mismatch)")
     }
 
     /** Opens Android's installer for [apk], or the settings page where installs from Orbit must be allowed first. */

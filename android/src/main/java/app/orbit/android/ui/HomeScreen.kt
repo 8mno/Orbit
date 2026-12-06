@@ -42,6 +42,7 @@ fun HomeScreen(
     controller: LinkController,
     state: LinkState,
     setup: SetupStatus,
+    updates: app.orbit.android.update.UpdateManager,
     nav: Nav,
     onPickPhoto: () -> Unit,
     onSendFiles: () -> Unit,
@@ -49,17 +50,24 @@ fun HomeScreen(
     val version by controller.photoVersion.collectAsState()
     val remote by controller.remoteDeviceStatus.collectAsState()
     val activity by controller.activity.collectAsState()
+    val photoStatus by controller.photoStatus.collectAsState()
     val ownPhoto = remember(version) { controller.photos.own() }
     val connected = state as? LinkState.Connected
     val battery = rememberBattery()
     var showAll by rememberSaveable { mutableStateOf(false) }
 
+    val update by updates.available.collectAsState()
+    update?.let {
+        ErrorBanner("Orbit ${it.version} is available.", "Update", { nav.open("settings/updates") }, warning = true)
+    }
     if (setup.paired && !setup.ready) {
         ErrorBanner("Finish setup so the connection survives with the screen off.", "Open", { nav.open("settings/permissions") }, warning = true)
     }
     (state as? LinkState.Failed)?.let {
         ErrorBanner(it.message, "Find devices", { nav.goTab(OrbitTab.Devices) })
     }
+
+    photoStatus?.takeIf { it.startsWith("Cannot") }?.let { ErrorBanner(it) }
 
     OrbitCard(onClick = { nav.goTab(OrbitTab.Stats) }) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {

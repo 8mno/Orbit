@@ -6,6 +6,7 @@ import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -24,6 +25,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -31,6 +33,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -61,18 +64,55 @@ fun SettingsPageScreen(id: String, controller: LinkController, setup: SetupStatu
     when (id) {
         "general" -> {
             ScreenHeader("General", nav.back)
+            val photoVersion by controller.photoVersion.collectAsState()
+            val photoStatus by controller.photoStatus.collectAsState()
+            val ownPhoto = remember(photoVersion) { controller.photos.own() }
+            val pickPhoto = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+                uri?.let(controller::setOwnPhoto)
+            }
             var name by rememberSaveable { mutableStateOf(controller.deviceName) }
             var saved by rememberSaveable { mutableStateOf(controller.deviceName) }
+            var nameMessage by rememberSaveable { mutableStateOf("") }
             OrbitCard {
+                SectionTitle("Picture")
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    Avatar(ownPhoto?.asImageBitmap(), controller.deviceName, 72)
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Muted("Shown on your PC. Any image works; it is cropped to a square.")
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Button(onClick = { pickPhoto.launch("image/*") }) { Text("Choose picture") }
+                    SecondaryButton("Remove", { controller.removeOwnPhoto() }, ownPhoto != null)
+                }
+                photoStatus?.let {
+                    if (it.startsWith("Cannot")) ErrorBanner(it) else Text(it, color = OrbitColors.AccentLight)
+                }
+            }
+            OrbitCard {
+                SectionTitle("Name")
                 OutlinedTextField(
                     value = name,
-                    onValueChange = { name = it.take(64) },
+                    onValueChange = {
+                        name = it.take(64)
+                        nameMessage = ""
+                    },
                     label = { Text("Name shown on your PC") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 if (name.trim() != saved) {
-                    Button(enabled = name.isNotBlank(), onClick = { if (controller.setDeviceName(name)) saved = name.trim() }) { Text("Save name") }
+                    Button(enabled = name.isNotBlank(), onClick = {
+                        if (controller.setDeviceName(name)) {
+                            saved = name.trim()
+                            nameMessage = "Saved. Your PC shows the new name now if connected, or when it next connects."
+                        } else {
+                            nameMessage = "That name is not valid."
+                        }
+                    }) { Text("Save name") }
+                }
+                if (nameMessage.isNotEmpty()) {
+                    if (nameMessage.startsWith("That")) ErrorBanner(nameMessage) else Text(nameMessage, color = OrbitColors.AccentLight)
                 }
             }
         }
@@ -123,14 +163,15 @@ fun SettingsPageScreen(id: String, controller: LinkController, setup: SetupStatu
         "privacy" -> {
             ScreenHeader("Privacy", nav.back)
             var confirm by rememberSaveable { mutableStateOf(false) }
+            var pairedCount by remember { mutableStateOf(controller.trust.all().size) }
             OrbitCard {
                 SectionTitle("Local network only")
                 Muted("Orbit talks directly to your PC over your Wi-Fi with TLS 1.3. There are no accounts, no cloud and no analytics.")
             }
             OrbitCard {
                 SectionTitle("Paired devices")
-                Muted("${controller.trust.all().size} paired")
-                SecondaryButton("Forget all paired devices", { confirm = true }, controller.trust.all().isNotEmpty())
+                Muted("$pairedCount paired")
+                SecondaryButton("Forget all paired devices", { confirm = true }, pairedCount > 0)
             }
             if (confirm) {
                 ConfirmDialog(
@@ -141,6 +182,7 @@ fun SettingsPageScreen(id: String, controller: LinkController, setup: SetupStatu
                     onConfirm = {
                         confirm = false
                         controller.trust.all().forEach { controller.forget(it.deviceId) }
+                        pairedCount = controller.trust.all().size
                     },
                     onDismiss = { confirm = false },
                 )
@@ -148,7 +190,7 @@ fun SettingsPageScreen(id: String, controller: LinkController, setup: SetupStatu
         }
         "updates" -> {
             ScreenHeader("Updates", nav.back)
-            UpdatePanel()
+            UpdatePanel((context.applicationContext as app.orbit.android.OrbitApp).updates)
         }
         "advanced" -> {
             ScreenHeader("Advanced", nav.back)

@@ -32,10 +32,22 @@ pub fn own_packet() -> Option<Packet> {
     ))
 }
 
+/// Tells paired phones that this computer's picture was removed.
+pub fn removal_packet() -> Packet {
+    Packet::new("orbit.device.photo", json!({ "removed": true }))
+}
+
 /// Stores the photo a paired device sent. `device_id` must be a 32-character hex id.
 pub fn save_peer(device_id: &str, body: &Value) -> Result<(), String> {
     if device_id.len() != 32 || !device_id.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err("invalid device id".into());
+    }
+    if body["removed"] == true {
+        match fs::remove_file(photos_dir().join(format!("{device_id}.img"))) {
+            Ok(()) => return Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(error.to_string()),
+        }
     }
     let encoded = body["data"].as_str().ok_or("missing photo data")?;
     let bytes = STANDARD

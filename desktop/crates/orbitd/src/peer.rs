@@ -150,6 +150,10 @@ where
                                 _ => true,
                             };
                         if valid {
+                            if !status.device_name.trim().is_empty() {
+                                let name = sanitize_name(&status.device_name);
+                                let _ = state.rename_trusted(&device_id, &name);
+                            }
                             state.update_device_status(status);
                         }
                     }

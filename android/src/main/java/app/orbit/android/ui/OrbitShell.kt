@@ -72,7 +72,10 @@ fun OrbitShell(controller: LinkController) {
     var page by rememberSaveable { mutableStateOf("") }
     val tab = OrbitTab.valueOf(tabName)
 
-    LaunchedEffect(Unit) { controller.autoConnect() }
+    LaunchedEffect(Unit) {
+        controller.autoConnect()
+        (context.applicationContext as app.orbit.android.OrbitApp).updates.checkIfDue()
+    }
     val sharedText by controller.sharedText.collectAsState()
     LaunchedEffect(sharedText) { if (sharedText != null) page = "share" }
     var setup by remember { mutableStateOf(readSetupStatus(context, controller.trust.all().isNotEmpty())) }
@@ -148,7 +151,7 @@ fun OrbitShell(controller: LinkController) {
                     }
                 }
                 when (tab) {
-                    OrbitTab.Home -> HomeScreen(controller, state, setup, nav, { pickPhoto.launch("image/*") }, { sendFiles.launch("*/*") })
+                    OrbitTab.Home -> HomeScreen(controller, state, setup, (context.applicationContext as app.orbit.android.OrbitApp).updates, nav, { pickPhoto.launch("image/*") }, { sendFiles.launch("*/*") })
                     OrbitTab.Features -> FeaturesScreen(state, nav)
                     OrbitTab.Stats -> StatsScreen(controller, state, nav)
                     OrbitTab.Devices -> DevicesScreen(controller, state, nav)

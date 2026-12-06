@@ -42,6 +42,17 @@ impl TrustStore {
         self.devices.push(device);
     }
 
+    /// Changes a paired device's display name; returns whether anything changed.
+    pub fn rename(&mut self, device_id: &str, name: &str) -> bool {
+        match self.devices.iter_mut().find(|d| d.device_id == device_id) {
+            Some(device) if device.name != name => {
+                device.name = name.to_string();
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// Removes the device with the given id; returns whether one was removed.
     pub fn remove(&mut self, device_id: &str) -> bool {
         let before = self.devices.len();
@@ -57,5 +68,34 @@ impl TrustStore {
         fs::write(&tmp, serde_json::to_vec_pretty(&self.devices)?)?;
         fs::rename(&tmp, &self.path)?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod rename_tests {
+    use super::*;
+
+    #[test]
+    fn renaming_changes_only_the_named_device() {
+        let mut store = TrustStore {
+            path: PathBuf::from("unused.json"),
+            devices: vec![
+                PairedDevice {
+                    device_id: "a".into(),
+                    name: "Old".into(),
+                    fingerprint: "f1".into(),
+                },
+                PairedDevice {
+                    device_id: "b".into(),
+                    name: "Other".into(),
+                    fingerprint: "f2".into(),
+                },
+            ],
+        };
+        assert!(store.rename("a", "New"));
+        assert!(!store.rename("a", "New"));
+        assert!(!store.rename("missing", "X"));
+        assert_eq!(store.devices()[0].name, "New");
+        assert_eq!(store.devices()[1].name, "Other");
     }
 }

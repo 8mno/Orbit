@@ -1,6 +1,7 @@
 #!/usr/bin/python3
 """Lightweight GTK3 control window for the Orbit local-network daemon."""
 
+import hashlib
 import json
 import math
 import os
@@ -312,6 +313,8 @@ def fetch_latest_release():
         "build": major * 1_000_000 + minor * 1_000 + patch,
         "appimage": urls.get("Orbit-x86_64.AppImage"),
         "deb": urls.get("orbit-desktop.deb"),
+        "sums": urls.get("SHA256SUMS"),
+        "notes": str(release.get("body") or "").strip(),
     }
 
 
@@ -331,6 +334,29 @@ def download(url, target, progress=None):
                 progress(done * 100 // total)
         if total and done != total:
             raise RuntimeError("download was incomplete")
+
+
+def verify_download(path, sums_url, asset_name):
+    """Checks the file against the release's SHA256SUMS; releases without one are accepted (TLS still protects the download)."""
+    if not sums_url:
+        return
+    if not sums_url.startswith(RELEASE_URL_PREFIX):
+        raise RuntimeError("refusing to read checksums from an unexpected address")
+    with urllib.request.urlopen(sums_url, timeout=15) as response:
+        sums = response.read().decode("utf-8", "replace")
+    expected = None
+    for line in sums.splitlines():
+        parts = line.split(None, 1)
+        if len(parts) == 2 and parts[1].strip().lstrip("*") == asset_name:
+            expected = parts[0].lower()
+    if not expected or not re.fullmatch(r"[0-9a-f]{64}", expected):
+        raise RuntimeError("the release has no checksum for {}".format(asset_name))
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for chunk in iter(lambda: handle.read(256 * 1024), b""):
+            digest.update(chunk)
+    if digest.hexdigest() != expected:
+        raise RuntimeError("the download is corrupted (checksum mismatch)")
 
 
 def photos_dir():
@@ -920,9 +946,18 @@ class OrbitWindow(Gtk.Window):
         self.update_card.pack_start(label("Update available", "title"), False, False, 0)
         self.update_details = label("", "muted", wrap=True, selectable=True)
         self.update_card.pack_start(self.update_details, False, False, 0)
+        self.update_notes = label("", "muted", wrap=True)
+        self.update_card.pack_start(self.update_notes, False, False, 0)
+        self.update_progress = Gtk.ProgressBar()
+        self.update_progress.set_no_show_all(True)
+        self.update_card.pack_start(self.update_progress, False, False, 0)
+        update_buttons = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         self.update_button = push_button("Update now", self.apply_update, "suggested-action")
-        self.update_button.set_halign(Gtk.Align.START)
-        self.update_card.pack_start(self.update_button, False, False, 0)
+        update_buttons.pack_start(self.update_button, False, False, 0)
+        self.restart_button = push_button("Restart Orbit", self.restart_orbit)
+        self.restart_button.set_no_show_all(True)
+        update_buttons.pack_start(self.restart_button, False, False, 0)
+        self.update_card.pack_start(update_buttons, False, False, 0)
 
         hero = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
         hero.set_border_width(18)
@@ -1672,17 +1707,32 @@ class OrbitWindow(Gtk.Window):
 
     def show_update(self, latest):
         self.update_release = latest
+        self.update_button.set_sensitive(True)
+        self.restart_button.hide()
         appimage = os.environ.get("APPIMAGE")
         if appimage and latest["appimage"]:
-            text = "Version {} is available. Orbit will replace this AppImage and ask you to reopen it.".format(latest["version"])
+            text = "Version {} is available. Orbit replaces this AppImage and restarts.".format(latest["version"])
         elif latest["deb"]:
-            text = "Version {} is available. Orbit will download the package; install it with the command shown afterwards.".format(latest["version"])
+            text = "Version {} is available. Orbit downloads the package and installs it (you will be asked for your password).".format(latest["version"])
         else:
             text = "Version {} is available, but it has no download for this install.".format(latest["version"])
             self.update_button.set_sensitive(False)
         self.update_details.set_text(text)
+        lines = [
+            line for line in latest.get("notes", "").splitlines()
+            if line.strip() and not line.startswith("#")
+        ][:10]
+        self.update_notes.set_text("\n".join(lines))
         self.update_card.set_no_show_all(False)
         self.update_card.show_all()
+        self.update_progress.hide()
+        self.restart_button.hide()
+        return False
+
+    def set_update_progress(self, percent):
+        self.update_progress.show()
+        self.update_progress.set_fraction(percent / 100)
+        self.set_notice("Downloading update… {}%".format(percent))
         return False
 
     def apply_update(self, _button):
@@ -1693,35 +1743,64 @@ class OrbitWindow(Gtk.Window):
         appimage = os.environ.get("APPIMAGE")
 
         def progress(percent):
-            GLib.idle_add(self.set_notice, "Downloading update… {}%".format(percent))
+            GLib.idle_add(self.set_update_progress, percent)
 
         def worker():
             try:
                 if appimage and latest["appimage"]:
                     staged = appimage + ".new"
                     download(latest["appimage"], staged, progress)
+                    GLib.idle_add(self.set_notice, "Checking the download…")
+                    verify_download(staged, latest.get("sums"), "Orbit-x86_64.AppImage")
                     os.chmod(staged, os.stat(staged).st_mode | stat.S_IXUSR)
                     os.replace(staged, appimage)
                     # The running service is the old version; stop it so the next launch starts the new one.
                     subprocess.run(["pkill", "-x", "orbitd"], check=False)
-                    GLib.idle_add(self.update_done, "Updated. Close and reopen Orbit to use version {}.".format(latest["version"]))
+                    GLib.idle_add(self.update_done, "Updated to version {}.".format(latest["version"]), True)
                 else:
                     directory = Path.home() / "Downloads" / "Orbit"
                     directory.mkdir(parents=True, exist_ok=True)
                     target = directory / "orbit-desktop.deb"
                     download(latest["deb"], str(target), progress)
+                    GLib.idle_add(self.set_notice, "Checking the download…")
+                    verify_download(str(target), latest.get("sums"), "orbit-desktop.deb")
                     self.missing_command = "sudo apt install " + str(target)
-                    GLib.idle_add(self.update_done, "Downloaded. Install with: " + self.missing_command)
-            except (OSError, RuntimeError, ValueError) as error:
-                GLib.idle_add(self.update_done, "Update failed: {}".format(error))
+                    if shutil.which("pkexec"):
+                        GLib.idle_add(self.set_notice, "Installing… enter your password when asked.")
+                        result = subprocess.run(
+                            ["pkexec", "apt-get", "install", "-y", str(target)],
+                            capture_output=True, text=True, timeout=600, check=False,
+                        )
+                        if result.returncode == 0:
+                            subprocess.run(["systemctl", "--user", "restart", "orbitd"], check=False)
+                            GLib.idle_add(self.update_done, "Updated to version {}.".format(latest["version"]), True)
+                            return
+                    GLib.idle_add(self.update_done, "Downloaded and verified. Install with: " + self.missing_command, False)
+            except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
+                GLib.idle_add(self.update_done, "Update failed: {}".format(error), False)
 
         threading.Thread(target=worker, daemon=True).start()
 
-    def update_done(self, message):
+    def update_done(self, message, restart=False):
         self.update_details.set_text(message)
         self.set_notice(message)
-        self.update_button.set_sensitive(True)
+        self.update_progress.hide()
+        if restart:
+            self.update_button.hide()
+            self.restart_button.show()
+        else:
+            self.update_button.set_sensitive(True)
         return False
+
+    def restart_orbit(self, _button):
+        """Starts the freshly installed version in place of this window."""
+        appimage = os.environ.get("APPIMAGE")
+        try:
+            if appimage:
+                os.execv(appimage, [appimage])
+            os.execvp("orbit-ui", ["orbit-ui"])
+        except OSError as error:
+            self.set_notice("Close and reopen Orbit to finish updating ({}).".format(error))
 
     def set_notice(self, message):
         self.notice.set_text(message)

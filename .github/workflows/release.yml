@@ -124,12 +124,25 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          (cd assets && sha256sum orbit-android.apk orbit-desktop.deb Orbit-x86_64.AppImage > SHA256SUMS)
+          cat assets/SHA256SUMS
+          previous="$(gh release list --repo "${{ github.repository }}" --limit 1 --json tagName --jq '.[0].tagName // empty')"
+          {
+            echo "## What's new"
+            echo
+            if [ -n "$previous" ]; then
+              gh api "repos/${{ github.repository }}/compare/${previous}...${{ github.sha }}" \
+                --jq '.commits[].commit.message | split("\n")[0]' | grep -v '^Merge' | head -n 15 | sed 's/^/- /' || true
+            fi
+            echo
+            echo "Commit ${{ github.sha }}. Orbit's update check installs this on your devices; SHA256SUMS lets the apps verify each download."
+          } > notes.md
           ls -l assets
           gh release create "v${{ needs.version.outputs.version }}" assets/* \
             --repo "${{ github.repository }}" \
             --target "${{ github.sha }}" \
             --title "Orbit ${{ needs.version.outputs.version }}" \
-            --notes "Orbit ${{ needs.version.outputs.version }} (commit ${{ github.sha }}). Orbit's update check installs this on your devices." \
+            --notes-file notes.md \
             --latest
       - name: Keep only the newest releases
         env:
