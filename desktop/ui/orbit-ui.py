@@ -1115,15 +1115,34 @@ class OrbitWindow(Gtk.Window):
         box = card(10)
         page.pack_start(box, False, False, 0)
         box.pack_start(label("Text or link", "title"), False, False, 0)
-        entry = Gtk.TextView()
-        entry.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
-        entry.set_size_request(-1, 110)
-        box.pack_start(entry, False, False, 0)
-        send = push_button("Send (coming soon)", None, "suggested-action")
-        send.set_sensitive(False)
+        self.share_view = Gtk.TextView()
+        self.share_view.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
+        self.share_view.set_size_request(-1, 110)
+        box.pack_start(self.share_view, False, False, 0)
+        send = push_button("Send to phone", self.send_share, "suggested-action", "mail-send-symbolic")
         send.set_halign(Gtk.Align.START)
         box.pack_start(send, False, False, 0)
-        box.pack_start(label("Sending text and links to your phone arrives in the next update.", "muted", wrap=True), False, False, 0)
+        box.pack_start(label("A link or text arrives on your phone as a notification and is copied to its clipboard. Links are never opened automatically.", "muted", wrap=True), False, False, 0)
+
+    def send_share(self, _button):
+        buffer = self.share_view.get_buffer()
+        text = buffer.get_text(buffer.get_start_iter(), buffer.get_end_iter(), False).strip()
+        if not text:
+            self.set_notice("Type some text or paste a link first.")
+            return
+        if len(text.encode("utf-8")) > 128 * 1024:
+            self.set_notice("That text is too long (limit 128 KiB).")
+            return
+
+        def send(device_id, _name):
+            self.run_in_background(
+                "send-text {} {}".format(device_id, json.dumps(text)),
+                "Sending…",
+                "Sent to your phone.",
+            )
+            buffer.set_text("")
+
+        self.require_target(send)
 
     def build_about(self):
         page = self.new_page("about", "About Orbit")

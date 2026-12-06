@@ -181,6 +181,17 @@ where
                         }
                     }
                 }
+                "orbit.share.text" if trusted => {
+                    let text = packet.body["text"].as_str().unwrap_or("");
+                    let response = match crate::share::receive(state, text).await {
+                        Ok(()) => Packet::new("orbit.share.result", json!({ "ok": true })),
+                        Err(error) => Packet::new(
+                            "orbit.share.result",
+                            json!({ "ok": false, "reason": error }),
+                        ),
+                    };
+                    send(stream, &response).await?;
+                }
                 "orbit.notification.post" if trusted => {
                     let package_name = packet.body["packageName"].as_str().unwrap_or("");
                     let title = packet.body["title"].as_str().unwrap_or("");
