@@ -4,11 +4,13 @@
 import json
 import math
 import os
+import platform
 import re
 import shutil
 import socket
 import stat
 import subprocess
+import sys
 import threading
 import time
 import urllib.request
@@ -44,11 +46,16 @@ headerbar {
 .card {
   background-color: #100d1c;
   border: 1px solid #2a2342;
-  border-radius: 12px;
+  border-radius: 14px;
 }
 .title {
   color: #edeaf7;
-  font-size: 18px;
+  font-size: 16px;
+  font-weight: bold;
+}
+.page-title {
+  color: #edeaf7;
+  font-size: 22px;
   font-weight: bold;
 }
 .muted {
@@ -58,38 +65,75 @@ headerbar {
   color: #b794fa;
 }
 .online {
-  color: #4ade80;
+  color: #34d399;
+}
+.warning-text {
+  color: #fbbf24;
+}
+.error-text {
+  color: #f87171;
 }
 button {
   background: #181428;
   color: #edeaf7;
   border: 1px solid #2a2342;
+  border-radius: 10px;
+  padding: 6px 14px;
+}
+button:hover {
+  background: #221b38;
 }
 button:disabled {
   color: #6b6684;
 }
 button.suggested-action {
-  background: #6d28d9;
+  background: #8b5cf6;
+  border-color: #8b5cf6;
   color: #ffffff;
 }
+button.suggested-action:hover {
+  background: #7c4dec;
+}
+button.suggested-action:disabled {
+  background: #2e1f5e;
+  color: #8f86b3;
+}
 button.destructive-action {
-  color: #fca5a5;
+  background: #181428;
+  color: #f87171;
+  border-color: #4a2330;
 }
-stacksidebar {
-  background: #100d1c;
-  border-radius: 12px;
-  border: 1px solid #2a2342;
+button.tile {
+  padding: 14px 8px;
+  border-radius: 14px;
 }
-stacksidebar row {
+.sidebar {
+  background-color: #100d1c;
+  border-right: 1px solid #2a2342;
+}
+.brand {
+  color: #edeaf7;
+  font-size: 22px;
+  font-weight: bold;
+}
+.nav-list, .nav-list row {
+  background: transparent;
+}
+.nav-list row {
   padding: 10px 14px;
+  margin: 2px 10px;
+  border-radius: 10px;
   color: #9b96b3;
 }
-stacksidebar row:selected {
+.nav-list row:hover {
+  background: #181428;
+}
+.nav-list row:selected {
   background: #2e1f5e;
   color: #edeaf7;
 }
 .avatar-initial {
-  background-color: #8b5cf6;
+  background-color: #4f46e5;
   color: #edeaf7;
   border-radius: 9999px;
 }
@@ -102,6 +146,80 @@ stacksidebar row:selected {
   color: #edeaf7;
   font-size: 22px;
   font-weight: bold;
+}
+.strip {
+  background-color: #100d1c;
+  border-bottom: 1px solid #2a2342;
+}
+.pill {
+  border-radius: 9999px;
+  padding: 2px 10px;
+  font-size: 12px;
+}
+.pill-online {
+  background-color: rgba(52, 211, 153, 0.14);
+  color: #34d399;
+}
+.pill-offline {
+  background-color: rgba(155, 150, 179, 0.14);
+  color: #9b96b3;
+}
+.pill-warning {
+  background-color: rgba(251, 191, 36, 0.14);
+  color: #fbbf24;
+}
+.pill-error {
+  background-color: rgba(248, 113, 113, 0.14);
+  color: #f87171;
+}
+.banner {
+  background-color: rgba(251, 191, 36, 0.12);
+  border-radius: 12px;
+}
+.dropzone {
+  border: 2px dashed #3b2d6b;
+  border-radius: 14px;
+  background-color: #100d1c;
+}
+.dropzone-active {
+  border-color: #8b5cf6;
+  background-color: #181428;
+}
+switch {
+  background: #2a2342;
+  border: 1px solid #3b2d6b;
+}
+switch:checked {
+  background: #8b5cf6;
+}
+switch slider {
+  background: #edeaf7;
+}
+progressbar trough {
+  background: #2a2342;
+  min-height: 8px;
+  border-radius: 9999px;
+}
+progressbar progress {
+  background: #8b5cf6;
+  min-height: 8px;
+  border-radius: 9999px;
+}
+stackswitcher button {
+  border-radius: 0;
+  padding: 8px 18px;
+}
+stackswitcher button:checked {
+  background: #8b5cf6;
+  color: #ffffff;
+}
+entry, textview, textview text {
+  background: #181428;
+  color: #edeaf7;
+  border-radius: 8px;
+}
+scrolledwindow, viewport {
+  background: transparent;
 }
 """
 
@@ -308,6 +426,224 @@ def add_class(widget, name):
     widget.get_style_context().add_class(name)
 
 
+DEFAULT_SETTINGS = {
+    "launchOnStartup": True,
+    "minimizeToTray": True,
+    "autoUpdateCheck": True,
+    "activityClearedAt": 0,
+}
+
+
+def settings_path():
+    return config_dir() / "settings.json"
+
+
+def load_settings():
+    """The saved settings merged over the defaults; the second value is True on the very first run."""
+    settings = dict(DEFAULT_SETTINGS)
+    try:
+        saved = json.loads(settings_path().read_text())
+    except (OSError, ValueError):
+        return settings, True
+    if isinstance(saved, dict):
+        for key, default in DEFAULT_SETTINGS.items():
+            if isinstance(saved.get(key), type(default)):
+                settings[key] = saved[key]
+    return settings, False
+
+
+def save_settings(settings):
+    try:
+        directory = config_dir()
+        directory.mkdir(parents=True, exist_ok=True)
+        temporary = directory / "settings.json.tmp"
+        temporary.write_text(json.dumps(settings, indent=2))
+        os.replace(temporary, settings_path())
+    except OSError:
+        pass
+
+
+def autostart_file():
+    base = os.environ.get("XDG_CONFIG_HOME") or os.path.join(os.path.expanduser("~"), ".config")
+    return Path(base) / "autostart" / "orbit-ui.desktop"
+
+
+def set_autostart(enabled):
+    """Starts the Orbit window (hidden in the tray) at login, or stops doing so."""
+    path = autostart_file()
+    if not enabled:
+        try:
+            path.unlink()
+        except OSError:
+            pass
+        return
+    appimage = os.environ.get("APPIMAGE")
+    command = '"{}" --background'.format(appimage) if appimage else "orbit-ui --background"
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(
+            "[Desktop Entry]\nType=Application\nName=Orbit\nExec={}\nTerminal=false\n"
+            "X-GNOME-Autostart-enabled=true\n".format(command)
+        )
+    except OSError:
+        pass
+
+
+def os_name():
+    try:
+        return str(platform.freedesktop_os_release().get("PRETTY_NAME", "Linux"))
+    except (OSError, AttributeError):
+        return "Linux"
+
+
+def format_bytes(count):
+    gigabyte = 1024 ** 3
+    if count >= gigabyte:
+        return "{:.1f} GB".format(count / gigabyte)
+    return "{} MB".format(int(count // (1024 ** 2)))
+
+
+def label(text="", css=None, wrap=False, selectable=False, xalign=0):
+    widget = Gtk.Label(label=text)
+    widget.set_xalign(xalign)
+    widget.set_line_wrap(wrap)
+    widget.set_selectable(selectable)
+    if css:
+        add_class(widget, css)
+    return widget
+
+
+def icon_image(name, size=18):
+    theme = Gtk.IconTheme.get_default()
+    if not theme.has_icon(name):
+        name = "applications-other-symbolic"
+    image = Gtk.Image.new_from_icon_name(name, Gtk.IconSize.BUTTON)
+    image.set_pixel_size(size)
+    return image
+
+
+def card(spacing=10, padding=16, horizontal=False):
+    box = Gtk.Box(
+        orientation=Gtk.Orientation.HORIZONTAL if horizontal else Gtk.Orientation.VERTICAL,
+        spacing=spacing,
+    )
+    box.set_border_width(padding)
+    add_class(box, "card")
+    return box
+
+
+def push_button(text, callback=None, css=None, icon=None):
+    button = Gtk.Button()
+    content = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+    if icon:
+        content.pack_start(icon_image(icon), False, False, 0)
+    content.pack_start(Gtk.Label(label=text), False, False, 0)
+    content.set_halign(Gtk.Align.CENTER)
+    button.add(content)
+    if css:
+        add_class(button, css)
+    if callback:
+        button.connect("clicked", callback)
+    return button
+
+
+def tile_button(text, icon, callback):
+    button = Gtk.Button()
+    content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+    content.pack_start(icon_image(icon, 24), False, False, 0)
+    content.pack_start(Gtk.Label(label=text), False, False, 0)
+    button.add(content)
+    add_class(button, "tile")
+    button.connect("clicked", callback)
+    return button
+
+
+def pill(text, kind):
+    widget = Gtk.Label(label=text)
+    add_class(widget, "pill")
+    add_class(widget, "pill-" + kind)
+    widget.set_halign(Gtk.Align.START)
+    widget.set_valign(Gtk.Align.CENTER)
+    return widget
+
+
+def empty_state(icon, text, button_text=None, callback=None):
+    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+    box.set_border_width(12)
+    glyph = icon_image(icon, 40)
+    glyph.set_opacity(0.6)
+    box.pack_start(glyph, False, False, 0)
+    message = label(text, "muted", wrap=True, xalign=0.5)
+    message.set_justify(Gtk.Justification.CENTER)
+    box.pack_start(message, False, False, 0)
+    if button_text and callback:
+        action = push_button(button_text, callback, "suggested-action")
+        action.set_halign(Gtk.Align.CENTER)
+        box.pack_start(action, False, False, 0)
+    return box
+
+
+def toggle_row(title, helper, active, callback):
+    row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+    text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+    text.pack_start(label(title), False, False, 0)
+    if helper:
+        text.pack_start(label(helper, "muted", wrap=True), False, False, 0)
+    row.pack_start(text, True, True, 0)
+    switch = Gtk.Switch()
+    switch.set_active(active)
+    switch.set_valign(Gtk.Align.CENTER)
+    switch.connect("notify::active", lambda widget, _param: callback(widget.get_active()))
+    row.pack_end(switch, False, False, 0)
+    return row, switch
+
+
+def value_row(name, value, selectable=True):
+    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+    box.pack_start(label(name, "muted"), False, False, 0)
+    box.pack_start(label(value, wrap=True, selectable=selectable), False, False, 0)
+    return box
+
+
+def progress_row(text, fraction):
+    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+    box.pack_start(label(text), False, False, 0)
+    bar = Gtk.ProgressBar()
+    bar.set_fraction(max(0.0, min(1.0, fraction)))
+    box.pack_start(bar, False, False, 0)
+    return box
+
+
+def clear_children(container):
+    for child in container.get_children():
+        container.remove(child)
+
+
+def activity_row(entry):
+    markers = {"connection": "●", "sent": "↑", "received": "↓", "failure": "!"}
+    row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+    marker = Gtk.Label(label=markers.get(entry.get("kind"), "•"))
+    add_class(marker, "warning-text" if entry.get("kind") == "failure" else "accent")
+    row.pack_start(marker, False, False, 0)
+    text = label(str(entry.get("text", "")))
+    text.set_ellipsize(3)
+    row.pack_start(text, True, True, 0)
+    row.pack_end(label(relative_time(entry.get("at", 0)), "muted"), False, False, 0)
+    return row
+
+
+NAV_ITEMS = [
+    ("home", "Home", "go-home-symbolic"),
+    ("transfer", "File Transfer", "document-send-symbolic"),
+    ("clipboard", "Clipboard", "edit-paste-symbolic"),
+    ("notifications", "Notifications", "preferences-system-notifications-symbolic"),
+    ("remote", "Remote Control", "input-mouse-symbolic"),
+    ("battery", "Battery", "battery-good-symbolic"),
+    ("devices", "Devices", "phone-symbolic"),
+    ("settings", "Settings", "preferences-system-symbolic"),
+]
+
+
 def describe_device_status(report):
     """One line of real telemetry reported by the phone, or an empty string."""
     parts = []
@@ -323,190 +659,869 @@ def describe_device_status(report):
     return " • ".join(parts)
 
 
+class Tray:
+    """A notification-area icon. Uses the classic GTK status icon, which XFCE's panel supports without extra libraries."""
+
+    def __init__(self, window):
+        self.window = window
+        self.icon = None
+        try:
+            theme = Gtk.IconTheme.get_default()
+            name = "orbit" if theme.has_icon("orbit") else "network-workgroup"
+            self.icon = Gtk.StatusIcon.new_from_icon_name(name)
+            self.icon.set_tooltip_text("Orbit")
+            self.icon.connect("activate", lambda _icon: window.toggle_visibility())
+            self.icon.connect("popup-menu", self.on_menu)
+        except (GLib.Error, TypeError, AttributeError):
+            self.icon = None
+
+    def available(self):
+        try:
+            return self.icon is not None and self.icon.is_embedded()
+        except (GLib.Error, AttributeError):
+            return False
+
+    def on_menu(self, icon, button, time):
+        menu = Gtk.Menu()
+        show = Gtk.MenuItem(label="Open Orbit")
+        show.connect("activate", lambda _item: self.window.present_window())
+        menu.append(show)
+        quit_item = Gtk.MenuItem(label="Quit Orbit window")
+        quit_item.connect("activate", lambda _item: Gtk.main_quit())
+        menu.append(quit_item)
+        menu.show_all()
+        menu.popup(None, None, Gtk.StatusIcon.position_menu, icon, button, time)
+
+
 class OrbitWindow(Gtk.Window):
     def __init__(self):
         super().__init__(title="Orbit")
-        self.set_default_size(940, 680)
-        self.set_border_width(18)
+        self.set_default_size(1000, 680)
         self.set_position(Gtk.WindowPosition.CENTER)
         self._rendered = None
+        self._activity_rendered = None
+        self._battery_rendered = None
+        self.remote_enabled = False
+        self.home_target = None
+        self.update_release = None
+        self.missing_command = ""
+        self.paired_devices = []
+        self.settings, first_run = load_settings()
+        if first_run:
+            # Starting with the computer is on by default (docs/UI_SPEC.md section 10).
+            save_settings(self.settings)
+            set_autostart(self.settings["launchOnStartup"])
 
         header = Gtk.HeaderBar()
         header.set_show_close_button(True)
         header.set_title("Orbit")
-        header.set_subtitle("Your devices, in sync")
         self.set_titlebar(header)
 
-        outer = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=18)
+        outer = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
         self.add(outer)
-
         self.stack = Gtk.Stack()
         self.stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
-        sidebar = Gtk.StackSidebar()
-        sidebar.set_stack(self.stack)
-        sidebar.set_size_request(160, -1)
-        outer.pack_start(sidebar, False, False, 0)
+        self.nav_list = Gtk.ListBox()
+        self.about_list = Gtk.ListBox()
+        outer.pack_start(self.build_sidebar(), False, False, 0)
 
-        root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
-        outer.pack_start(root, True, True, 0)
+        content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        outer.pack_start(content, True, True, 0)
+        content.pack_start(self.build_strip(), False, False, 0)
 
-        home_page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
-        devices_page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
-        settings_page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
+        body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        body.set_border_width(18)
+        content.pack_start(body, True, True, 0)
+        self.build_pending_card()
+        body.pack_start(self.pending_card, False, False, 0)
+        body.pack_start(self.stack, True, True, 0)
+        self.notice = label("", "accent", wrap=True)
+        body.pack_start(self.notice, False, False, 0)
 
-        status_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=7)
-        status_card.set_border_width(16)
-        add_class(status_card, "card")
-        root.pack_start(status_card, False, False, 0)
+        self.build_home()
+        self.build_transfer()
+        self.build_clipboard()
+        self.build_notifications()
+        self.build_remote()
+        self.build_battery()
+        self.build_devices()
+        self.build_share()
+        self.build_settings()
+        self.build_about()
+        self.add_nav_rows()
 
-        self.status_title = Gtk.Label()
-        self.status_title.set_xalign(0)
-        add_class(self.status_title, "title")
-        status_card.pack_start(self.status_title, False, False, 0)
-
-        self.status_details = Gtk.Label()
-        self.status_details.set_xalign(0)
-        self.status_details.set_line_wrap(True)
-        add_class(self.status_details, "muted")
-        status_card.pack_start(self.status_details, False, False, 0)
-
-        remote_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
-        status_card.pack_start(remote_row, False, False, 0)
-        self.remote_label = Gtk.Label()
-        self.remote_label.set_xalign(0)
-        add_class(self.remote_label, "muted")
-        remote_row.pack_start(self.remote_label, True, True, 0)
-        self.remote_button = Gtk.Button.new_with_label("Enable remote input")
-        self.remote_button.connect("clicked", self.toggle_remote_input)
-        remote_row.pack_end(self.remote_button, False, False, 0)
-        self.remote_enabled = False
-
-        self.pending_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
-        self.pending_card.set_border_width(16)
-        add_class(self.pending_card, "card")
-        root.pack_start(self.pending_card, False, False, 0)
-
-        pending_heading = Gtk.Label(label="Pairing request")
-        pending_heading.set_xalign(0)
-        add_class(pending_heading, "title")
-        self.pending_card.pack_start(pending_heading, False, False, 0)
-
-        self.pending_details = Gtk.Label()
-        self.pending_details.set_xalign(0)
-        self.pending_details.set_line_wrap(True)
-        self.pending_card.pack_start(self.pending_details, False, False, 0)
-
-        pending_actions = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        self.pending_card.pack_start(pending_actions, False, False, 0)
-
-        accept = Gtk.Button.new_with_label("Accept pairing")
-        add_class(accept, "suggested-action")
-        accept.connect("clicked", lambda _button: self.run_action("accept"))
-        pending_actions.pack_start(accept, False, False, 0)
-
-        reject = Gtk.Button.new_with_label("Reject")
-        reject.connect("clicked", lambda _button: self.run_action("reject"))
-        pending_actions.pack_start(reject, False, False, 0)
-
-        self.missing_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-        self.missing_card.set_border_width(16)
-        add_class(self.missing_card, "card")
-        settings_page.pack_start(self.missing_card, False, False, 0)
-
-        missing_heading = Gtk.Label(label="Missing on this computer")
-        missing_heading.set_xalign(0)
-        add_class(missing_heading, "title")
-        self.missing_card.pack_start(missing_heading, False, False, 0)
-
-        self.missing_details = Gtk.Label()
-        self.missing_details.set_xalign(0)
-        self.missing_details.set_line_wrap(True)
-        self.missing_details.set_selectable(True)
-        add_class(self.missing_details, "muted")
-        self.missing_card.pack_start(self.missing_details, False, False, 0)
-
-        self.missing_command = ""
-        copy_command = Gtk.Button.new_with_label("Copy command")
-        copy_command.set_halign(Gtk.Align.START)
-        copy_command.connect("clicked", self.copy_install_command)
-        self.missing_card.pack_start(copy_command, False, False, 0)
-
-        self.update_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-        self.update_card.set_border_width(16)
-        add_class(self.update_card, "card")
-        settings_page.pack_start(self.update_card, False, False, 0)
-
-        update_heading = Gtk.Label(label="Update available")
-        update_heading.set_xalign(0)
-        add_class(update_heading, "title")
-        self.update_card.pack_start(update_heading, False, False, 0)
-
-        self.update_details = Gtk.Label()
-        self.update_details.set_xalign(0)
-        self.update_details.set_line_wrap(True)
-        self.update_details.set_selectable(True)
-        add_class(self.update_details, "muted")
-        self.update_card.pack_start(self.update_details, False, False, 0)
-
-        self.update_release = None
-        self.update_button = Gtk.Button.new_with_label("Update now")
-        self.update_button.set_halign(Gtk.Align.START)
-        self.update_button.connect("clicked", self.apply_update)
-        self.update_card.pack_start(self.update_button, False, False, 0)
-
-        devices_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
-        devices_card.set_border_width(16)
-        add_class(devices_card, "card")
-        devices_page.pack_start(devices_card, True, True, 0)
-
-        self.build_home(home_page)
-        self.build_settings(settings_page)
-        self.stack.add_titled(home_page, "home", "Home")
-        self.stack.add_titled(devices_page, "devices", "Devices")
-        self.stack.add_titled(settings_page, "settings", "Settings")
-        root.pack_start(self.stack, True, True, 0)
-
-        devices_heading = Gtk.Label(label="Paired devices")
-        devices_heading.set_xalign(0)
-        add_class(devices_heading, "title")
-        devices_card.pack_start(devices_heading, False, False, 0)
-
-        self.devices_list = Gtk.ListBox()
-        self.devices_list.set_selection_mode(Gtk.SelectionMode.NONE)
-        devices_card.pack_start(self.devices_list, True, True, 0)
-
-        self.notice = Gtk.Label()
-        self.notice.set_xalign(0)
-        self.notice.set_line_wrap(True)
-        add_class(self.notice, "accent")
-        root.pack_start(self.notice, False, False, 0)
-
-        footer = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        root.pack_start(footer, False, False, 0)
-
-        refresh = Gtk.Button.new_with_label("Refresh")
-        refresh.connect("clicked", lambda _button: self.refresh())
-        footer.pack_start(refresh, False, False, 0)
-
-        updates_button = Gtk.Button.new_with_label("Check for updates")
-        updates_button.connect("clicked", lambda _button: self.check_updates(manual=True))
-        footer.pack_start(updates_button, False, False, 0)
-
-        footer_label = Gtk.Label(label="Local network • TLS 1.3")
-        footer_label.set_xalign(1)
-        add_class(footer_label, "muted")
-        footer.pack_end(footer_label, True, True, 0)
-
-        self.pending_card.hide()
-        self.missing_card.set_no_show_all(True)
-        self.missing_card.hide()
-        self.update_card.set_no_show_all(True)
-        self.update_card.hide()
+        self.tray = Tray(self)
+        self.connect("delete-event", self.on_delete)
         self.connect("destroy", Gtk.main_quit)
         self.check_requirements()
-        self.check_updates(manual=False)
+        if self.settings["autoUpdateCheck"]:
+            self.check_updates(manual=False)
         self.refresh()
         GLib.timeout_add_seconds(POLL_SECONDS, self.refresh)
+
+    # ----- window behaviour -----
+
+    def on_delete(self, _window, _event):
+        if self.settings["minimizeToTray"] and self.tray.available():
+            self.hide()
+            return True
+        return False
+
+    def toggle_visibility(self):
+        if self.get_visible():
+            self.hide()
+        else:
+            self.present_window()
+
+    def present_window(self):
+        self.show()
+        self.present()
+
+    # ----- structure -----
+
+    def build_sidebar(self):
+        sidebar = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        sidebar.set_size_request(220, -1)
+        add_class(sidebar, "sidebar")
+        brand = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        brand.set_border_width(18)
+        brand.pack_start(icon_image("network-workgroup-symbolic", 26), False, False, 0)
+        brand.pack_start(label("Orbit", "brand"), False, False, 0)
+        sidebar.pack_start(brand, False, False, 0)
+
+        for lst in (self.nav_list, self.about_list):
+            add_class(lst, "nav-list")
+            lst.set_selection_mode(Gtk.SelectionMode.SINGLE)
+            lst.connect("row-selected", self.on_row_selected)
+        sidebar.pack_start(self.nav_list, False, False, 0)
+        sidebar.pack_start(Gtk.Box(), True, True, 0)
+        sidebar.pack_start(self.about_list, False, False, 0)
+
+        footer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        footer.set_border_width(16)
+        footer.pack_start(label("Orbit v{}".format(installed_version_label()), "muted"), False, False, 0)
+        footer.pack_start(label("Connected. Together.", "accent"), False, False, 0)
+        sidebar.pack_start(footer, False, False, 0)
+        return sidebar
+
+    def add_nav_rows(self):
+        self.nav_rows = {}
+        entries = [(self.nav_list, item) for item in NAV_ITEMS]
+        entries.append((self.about_list, ("about", "About Orbit", "help-about-symbolic")))
+        for lst, (name, title, icon) in entries:
+            row = Gtk.ListBoxRow()
+            row.page_name = name
+            line = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+            line.pack_start(icon_image(icon), False, False, 0)
+            line.pack_start(Gtk.Label(label=title, xalign=0), True, True, 0)
+            row.add(line)
+            lst.add(row)
+            self.nav_rows[name] = (lst, row)
+        self.navigating = False
+        self.navigate("home")
+
+    def on_row_selected(self, lst, row):
+        if row is None or self.navigating:
+            return
+        self.navigate(row.page_name)
+
+    def navigate(self, name):
+        """Shows a page and highlights its sidebar row; pages without a row (such as Share) clear the highlight."""
+        self.navigating = True
+        try:
+            self.stack.set_visible_child_name(name)
+            for key, (lst, row) in self.nav_rows.items():
+                if key == name:
+                    lst.select_row(row)
+                else:
+                    if lst.get_selected_row() is row:
+                        lst.unselect_row(row)
+        finally:
+            self.navigating = False
+
+    def build_strip(self):
+        strip = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        strip.set_border_width(14)
+        add_class(strip, "strip")
+        self.strip_dot = label("●", "muted")
+        strip.pack_start(self.strip_dot, False, False, 0)
+        column = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        self.strip_title = label("Starting…", "title")
+        self.strip_detail = label("", "muted")
+        column.pack_start(self.strip_title, False, False, 0)
+        column.pack_start(self.strip_detail, False, False, 0)
+        strip.pack_start(column, True, True, 0)
+        return strip
+
+    def new_page(self, name, title=None):
+        """A scrolling page in the stack; returns the box to fill."""
+        scroller = Gtk.ScrolledWindow()
+        scroller.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
+        box.set_border_width(2)
+        scroller.add(box)
+        self.stack.add_named(scroller, name)
+        if title:
+            box.pack_start(label(title, "page-title"), False, False, 0)
+        return box
+
+    def build_pending_card(self):
+        self.pending_card = card(10)
+        self.pending_card.pack_start(label("Pairing request", "title"), False, False, 0)
+        self.pending_details = label("", wrap=True)
+        self.pending_card.pack_start(self.pending_details, False, False, 0)
+        actions = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        self.pending_card.pack_start(actions, False, False, 0)
+        actions.pack_start(push_button("Accept pairing", lambda _b: self.run_action("accept"), "suggested-action"), False, False, 0)
+        actions.pack_start(push_button("Reject", lambda _b: self.run_action("reject")), False, False, 0)
+        self.pending_card.set_no_show_all(True)
+
+    def require_target(self, action):
+        """Runs action(device_id, name) for the connected phone, or sends the user to Devices."""
+        if self.home_target is None:
+            self.set_notice("Connect your phone first.")
+            self.navigate("devices")
+            return
+        action(*self.home_target)
+
+    def device_card(self, parent, heading):
+        box = card(14, 16, horizontal=True)
+        parent.pack_start(box, True, True, 0)
+        avatar = Avatar(64)
+        box.pack_start(avatar, False, False, 0)
+        text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
+        box.pack_start(text, True, True, 0)
+        tag = pill(heading, "offline")
+        text.pack_start(tag, False, False, 0)
+        name = label("—", "title")
+        text.pack_start(name, False, False, 0)
+        detail = label("", "muted", wrap=True)
+        text.pack_start(detail, False, False, 0)
+        state = pill("Offline", "offline")
+        text.pack_start(state, False, False, 0)
+        return {"avatar": avatar, "name": name, "detail": detail, "state": state, "tag": tag}
+
+    # ----- pages -----
+
+    def build_home(self):
+        page = self.new_page("home")
+
+        self.missing_card = card(8)
+        page.pack_start(self.missing_card, False, False, 0)
+        self.missing_card.pack_start(label("Missing on this computer", "title"), False, False, 0)
+        self.missing_details = label("", "muted", wrap=True, selectable=True)
+        self.missing_card.pack_start(self.missing_details, False, False, 0)
+        copy_command = push_button("Copy command", self.copy_install_command)
+        copy_command.set_halign(Gtk.Align.START)
+        self.missing_card.pack_start(copy_command, False, False, 0)
+
+        self.update_card = card(8)
+        page.pack_start(self.update_card, False, False, 0)
+        self.update_card.pack_start(label("Update available", "title"), False, False, 0)
+        self.update_details = label("", "muted", wrap=True, selectable=True)
+        self.update_card.pack_start(self.update_details, False, False, 0)
+        self.update_button = push_button("Update now", self.apply_update, "suggested-action")
+        self.update_button.set_halign(Gtk.Align.START)
+        self.update_card.pack_start(self.update_button, False, False, 0)
+
+        hero = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        hero.set_border_width(18)
+        add_class(hero, "hero")
+        page.pack_start(hero, False, False, 0)
+        hero.pack_start(label("Orbit", "big"), False, False, 0)
+        self.home_summary = label("Looking for your devices…", "muted")
+        hero.pack_start(self.home_summary, False, False, 0)
+
+        cards = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14)
+        page.pack_start(cards, False, False, 0)
+        self.home_pc = self.device_card(cards, "This Device")
+        self.home_phone = self.device_card(cards, "Paired phone")
+        add_class(self.home_phone["avatar"], "phone-avatar")
+        self.home_phone["tag"].hide()
+        self.home_phone["tag"].set_no_show_all(True)
+
+        actions = card(10)
+        page.pack_start(actions, False, False, 0)
+        actions.pack_start(label("Quick Actions", "title"), False, False, 0)
+        grid = Gtk.Grid()
+        grid.set_column_spacing(10)
+        grid.set_row_spacing(10)
+        grid.set_column_homogeneous(True)
+        actions.pack_start(grid, False, False, 0)
+        tiles = [
+            ("Send Files", "document-send-symbolic", lambda _b: self.require_target(self.send_file)),
+            ("Share Link", "emblem-shared-symbolic", lambda _b: self.navigate("share")),
+            ("Sync Clipboard", "edit-paste-symbolic", lambda _b: self.require_target(lambda i, _n: self.send_clipboard(i))),
+            ("Send Text", "mail-send-symbolic", lambda _b: self.navigate("share")),
+            ("Control Phone", "input-mouse-symbolic", lambda _b: self.navigate("remote")),
+            ("View Notifications", "preferences-system-notifications-symbolic", lambda _b: self.navigate("notifications")),
+        ]
+        for index, (text, icon, callback) in enumerate(tiles):
+            grid.attach(tile_button(text, icon, callback), index % 3, index // 3, 1, 1)
+
+        self.home_info = card(8)
+        page.pack_start(self.home_info, False, False, 0)
+        self.home_info_body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        self.home_info.pack_start(label("Device Info", "title"), False, False, 0)
+        self.home_info.pack_start(self.home_info_body, False, False, 0)
+
+        activity_card = card(8)
+        page.pack_start(activity_card, False, False, 0)
+        heading = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        heading.pack_start(label("Recent Activity", "title"), True, True, 0)
+        heading.pack_end(push_button("Clear All", self.clear_activity), False, False, 0)
+        activity_card.pack_start(heading, False, False, 0)
+        self.activity_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        activity_card.pack_start(self.activity_box, False, False, 0)
+        self.missing_card.set_no_show_all(True)
+        self.update_card.set_no_show_all(True)
+
+    def build_transfer(self):
+        page = self.new_page("transfer", "File Transfer")
+        tabs = Gtk.Stack()
+        switcher = Gtk.StackSwitcher()
+        switcher.set_stack(tabs)
+        switcher.set_halign(Gtk.Align.START)
+        page.pack_start(switcher, False, False, 0)
+        page.pack_start(tabs, False, False, 0)
+
+        send = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        zone = Gtk.EventBox()
+        add_class(zone, "dropzone")
+        zone.drag_dest_set(Gtk.DestDefaults.ALL, [], Gdk.DragAction.COPY)
+        zone.drag_dest_add_uri_targets()
+        zone.connect("drag-data-received", self.on_drop)
+        zone_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        zone_box.set_border_width(28)
+        zone_box.pack_start(icon_image("document-send-symbolic", 40), False, False, 0)
+        zone_box.pack_start(label("Drag and drop files here", "title", xalign=0.5), False, False, 0)
+        zone_box.pack_start(label("Supports all file types · no size limit", "muted", xalign=0.5), False, False, 0)
+        choose = push_button("Send Files…", lambda _b: self.require_target(self.send_file), "suggested-action")
+        choose.set_halign(Gtk.Align.CENTER)
+        zone_box.pack_start(choose, False, False, 0)
+        zone.add(zone_box)
+        send.pack_start(zone, False, False, 0)
+        self.transfer_banner = label("Connect your phone to send files.", "warning-text", wrap=True)
+        send.pack_start(self.transfer_banner, False, False, 0)
+        tabs.add_titled(send, "send", "Send")
+
+        receive = card(10)
+        receive.pack_start(label("Receiving", "title"), False, False, 0)
+        receive.pack_start(value_row("Saved to", str(Path.home() / "Downloads" / "Orbit")), False, False, 0)
+        receive.pack_start(label("Files your phone sends are saved here automatically.", "muted", wrap=True), False, False, 0)
+        folder = push_button("Open folder", self.open_downloads)
+        folder.set_halign(Gtk.Align.START)
+        receive.pack_start(folder, False, False, 0)
+        tabs.add_titled(receive, "receive", "Receive")
+
+        history = card(8)
+        history.pack_start(label("Transfer history", "title"), False, False, 0)
+        self.history_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        history.pack_start(self.history_box, False, False, 0)
+        tabs.add_titled(history, "history", "History")
+
+    def on_drop(self, _widget, _context, _x, _y, data, _info, _time):
+        paths = []
+        for uri in data.get_uris():
+            try:
+                path, _host = GLib.filename_from_uri(uri)
+            except GLib.Error:
+                continue
+            if os.path.isfile(path):
+                paths.append(path)
+        if not paths:
+            self.set_notice("Only files can be sent; folders are not supported yet.")
+            return
+        if self.home_target is None:
+            self.set_notice("Connect your phone first.")
+            return
+        self.send_files(self.home_target[0], paths)
+
+    def open_downloads(self, _button):
+        directory = Path.home() / "Downloads" / "Orbit"
+        try:
+            directory.mkdir(parents=True, exist_ok=True)
+            subprocess.Popen(["xdg-open", str(directory)])
+        except OSError as error:
+            self.set_notice("Could not open the folder: {}".format(error))
+
+    def build_clipboard(self):
+        page = self.new_page("clipboard", "Clipboard")
+        send = card(10)
+        page.pack_start(send, False, False, 0)
+        send.pack_start(label("Send to phone", "title"), False, False, 0)
+        send.pack_start(label("Copy text on this computer, then send it. It lands in your phone's clipboard.", "muted", wrap=True), False, False, 0)
+        button = push_button("Send clipboard", lambda _b: self.require_target(lambda i, _n: self.send_clipboard(i)), "suggested-action", "edit-paste-symbolic")
+        button.set_halign(Gtk.Align.START)
+        send.pack_start(button, False, False, 0)
+        info = card(8)
+        page.pack_start(info, False, False, 0)
+        info.pack_start(label("How it works", "title"), False, False, 0)
+        info.pack_start(label("Android lets an app read the clipboard only while it is on screen, so the phone sends its clipboard on request from the Orbit app. Only text is synced.", "muted", wrap=True), False, False, 0)
+        history = card(8)
+        page.pack_start(history, False, False, 0)
+        history.pack_start(label("Clipboard history", "title"), False, False, 0)
+        history.pack_start(empty_state("edit-paste-symbolic", "A list of recent clipboard items is coming in a later update."), False, False, 0)
+
+    def build_notifications(self):
+        page = self.new_page("notifications", "Notifications")
+        info = card(10)
+        page.pack_start(info, False, False, 0)
+        info.pack_start(label("Phone notifications", "title"), False, False, 0)
+        info.pack_start(label("While your phone is connected, its notifications appear on this computer as desktop notifications. The phone must allow Orbit notification access first.", "muted", wrap=True), False, False, 0)
+        self.notifications_state = pill("Phone offline", "offline")
+        info.pack_start(self.notifications_state, False, False, 0)
+        listing = card(8)
+        page.pack_start(listing, False, False, 0)
+        listing.pack_start(label("Recent", "title"), False, False, 0)
+        listing.pack_start(empty_state("preferences-system-notifications-symbolic", "A list of past phone notifications is coming in a later update."), False, False, 0)
+
+    def build_remote(self):
+        page = self.new_page("remote", "Remote Control")
+        phone_to_pc = card(10)
+        page.pack_start(phone_to_pc, False, False, 0)
+        phone_to_pc.pack_start(label("Phone controls this computer", "title"), False, False, 0)
+        self.remote_label = label("", "muted", wrap=True)
+        phone_to_pc.pack_start(self.remote_label, False, False, 0)
+        self.remote_button = push_button("Enable remote input", self.toggle_remote_input, "suggested-action")
+        self.remote_button.set_halign(Gtk.Align.START)
+        phone_to_pc.pack_start(self.remote_button, False, False, 0)
+
+        pc_to_phone = card(10)
+        page.pack_start(pc_to_phone, False, False, 0)
+        pc_to_phone.pack_start(label("This computer controls your phone", "title"), False, False, 0)
+        pc_to_phone.pack_start(empty_state("input-mouse-symbolic", "Seeing and controlling your phone from this window is coming in a later update. Turn on Orbit in your phone's Accessibility settings to be ready."), False, False, 0)
+
+    def build_battery(self):
+        page = self.new_page("battery", "Battery & Status")
+        self.battery_body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
+        page.pack_start(self.battery_body, False, False, 0)
+
+    def build_devices(self):
+        page = self.new_page("devices", "Devices")
+        devices_card = card(10)
+        page.pack_start(devices_card, False, False, 0)
+        devices_card.pack_start(label("Paired devices", "title"), False, False, 0)
+        self.devices_list = Gtk.ListBox()
+        self.devices_list.set_selection_mode(Gtk.SelectionMode.NONE)
+        devices_card.pack_start(self.devices_list, False, False, 0)
+        pairing = card(8)
+        page.pack_start(pairing, False, False, 0)
+        pairing.pack_start(label("Pair a new phone", "title"), False, False, 0)
+        pairing.pack_start(label("Open Orbit on your phone, go to Devices, and choose this computer. A matching code appears on both screens; accept it here when it does.", "muted", wrap=True), False, False, 0)
+
+    def build_share(self):
+        page = self.new_page("share", "Share Link / Send Text")
+        box = card(10)
+        page.pack_start(box, False, False, 0)
+        box.pack_start(label("Text or link", "title"), False, False, 0)
+        entry = Gtk.TextView()
+        entry.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
+        entry.set_size_request(-1, 110)
+        box.pack_start(entry, False, False, 0)
+        send = push_button("Send (coming soon)", None, "suggested-action")
+        send.set_sensitive(False)
+        send.set_halign(Gtk.Align.START)
+        box.pack_start(send, False, False, 0)
+        box.pack_start(label("Sending text and links to your phone arrives in the next update.", "muted", wrap=True), False, False, 0)
+
+    def build_about(self):
+        page = self.new_page("about", "About Orbit")
+        box = card(8)
+        page.pack_start(box, False, False, 0)
+        box.pack_start(label("Orbit", "big"), False, False, 0)
+        box.pack_start(label("Version {}".format(installed_version_label()), "accent"), False, False, 0)
+        box.pack_start(label("Connected. Together.", "muted"), False, False, 0)
+        box.pack_start(label("A personal Android and Linux link, inspired by KDE Connect. KDE Connect is a separate project by the KDE community; Orbit shares no branding with it.", "muted", wrap=True), False, False, 0)
+        box.pack_start(value_row("Source", "github.com/8mno/Orbit"), False, False, 0)
+        update = push_button("Check for updates", lambda _b: self.check_updates(manual=True))
+        update.set_halign(Gtk.Align.START)
+        box.pack_start(update, False, False, 0)
+
+    def build_settings(self):
+        page = self.new_page("settings", "Settings")
+        layout = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14)
+        page.pack_start(layout, True, True, 0)
+        categories = Gtk.ListBox()
+        add_class(categories, "nav-list")
+        categories.set_size_request(170, -1)
+        layout.pack_start(categories, False, False, 0)
+        self.settings_stack = Gtk.Stack()
+        layout.pack_start(self.settings_stack, True, True, 0)
+
+        sections = [
+            ("general", "General", self.settings_general),
+            ("appearance", "Appearance", self.settings_appearance),
+            ("devices", "Devices", self.settings_devices),
+            ("features", "Features", self.settings_features),
+            ("notifications", "Notifications", self.settings_notifications),
+            ("privacy", "Privacy", self.settings_privacy),
+            ("updates", "Updates", self.settings_updates),
+            ("advanced", "Advanced", self.settings_advanced),
+        ]
+        rows = {}
+        for name, title, builder in sections:
+            body = card(14)
+            body.pack_start(label(title + " settings", "title"), False, False, 0)
+            builder(body)
+            self.settings_stack.add_named(body, name)
+            row = Gtk.ListBoxRow()
+            row.section = name
+            row.add(Gtk.Label(label=title, xalign=0))
+            categories.add(row)
+            rows[name] = row
+        categories.connect("row-selected", lambda _l, row: row and self.settings_stack.set_visible_child_name(row.section))
+        categories.select_row(rows["general"])
+
+    def setting_changed(self, key, value):
+        self.settings[key] = value
+        save_settings(self.settings)
+        if key == "launchOnStartup":
+            set_autostart(value)
+
+    def settings_general(self, body):
+        picture = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=16)
+        self.settings_avatar = Avatar(80)
+        self.settings_avatar.set_content(load_photo("self"), "Orbit")
+        picture.pack_start(self.settings_avatar, False, False, 0)
+        column = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        picture.pack_start(column, True, True, 0)
+        column.pack_start(label("This computer's picture", "title"), False, False, 0)
+        column.pack_start(label("Shown on your phone and here. Any image works; it is cropped to a square.", "muted", wrap=True), False, False, 0)
+        buttons = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        buttons.pack_start(push_button("Choose picture…", self.choose_photo), False, False, 0)
+        buttons.pack_start(push_button("Remove", self.remove_photo), False, False, 0)
+        column.pack_start(buttons, False, False, 0)
+        body.pack_start(picture, False, False, 0)
+        row, _s = toggle_row("Launch on startup", "Start Orbit automatically when you log in.", self.settings["launchOnStartup"], lambda v: self.setting_changed("launchOnStartup", v))
+        body.pack_start(row, False, False, 0)
+        row, _s = toggle_row("Minimize to tray", "Keep Orbit running in the notification area when the window is closed.", self.settings["minimizeToTray"], lambda v: self.setting_changed("minimizeToTray", v))
+        body.pack_start(row, False, False, 0)
+        row, _s = toggle_row("Check for updates", "Automatically check once a day.", self.settings["autoUpdateCheck"], lambda v: self.setting_changed("autoUpdateCheck", v))
+        body.pack_start(row, False, False, 0)
+
+    def settings_appearance(self, body):
+        body.pack_start(value_row("Theme", "Dark (the only theme)", False), False, False, 0)
+        body.pack_start(label("Orbit uses one dark theme with a violet accent so it looks the same on every screen.", "muted", wrap=True), False, False, 0)
+
+    def settings_devices(self, body):
+        body.pack_start(label("Pairing, sending files and unpairing happen on the Devices page.", "muted", wrap=True), False, False, 0)
+        button = push_button("Open Devices", lambda _b: self.navigate("devices"))
+        button.set_halign(Gtk.Align.START)
+        body.pack_start(button, False, False, 0)
+
+    def settings_features(self, body):
+        body.pack_start(label("File transfer, clipboard and notifications are always available for paired phones. Remote input is off until you turn it on.", "muted", wrap=True), False, False, 0)
+        button = push_button("Open Remote Control", lambda _b: self.navigate("remote"))
+        button.set_halign(Gtk.Align.START)
+        body.pack_start(button, False, False, 0)
+
+    def settings_notifications(self, body):
+        body.pack_start(label("Phone notifications and transfer messages are shown as desktop notifications. Install libnotify-bin (notify-send) if they do not appear.", "muted", wrap=True), False, False, 0)
+
+    def settings_privacy(self, body):
+        body.pack_start(value_row("Network scope", "Local network only. TLS 1.3, no accounts, no cloud, no analytics.", False), False, False, 0)
+        forget = push_button("Forget all paired devices…", self.forget_all, "destructive-action")
+        forget.set_halign(Gtk.Align.START)
+        body.pack_start(forget, False, False, 0)
+
+    def settings_updates(self, body):
+        body.pack_start(value_row("Installed version", installed_version_label(), False), False, False, 0)
+        check = push_button("Check for updates", lambda _b: self.check_updates(manual=True))
+        check.set_halign(Gtk.Align.START)
+        body.pack_start(check, False, False, 0)
+
+    def settings_advanced(self, body):
+        self.advanced_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        body.pack_start(self.advanced_box, False, False, 0)
+        body.pack_start(value_row("Data folder", str(config_dir())), False, False, 0)
+        diagnostics = push_button("Run diagnostics", self.run_diagnostics)
+        diagnostics.set_halign(Gtk.Align.START)
+        body.pack_start(diagnostics, False, False, 0)
+
+    def forget_all(self, _button):
+        if not self.paired_devices:
+            self.set_notice("No paired devices.")
+            return
+        dialog = Gtk.MessageDialog(
+            transient_for=self,
+            flags=Gtk.DialogFlags.MODAL,
+            message_type=Gtk.MessageType.WARNING,
+            buttons=Gtk.ButtonsType.CANCEL,
+            text="Forget all devices?",
+        )
+        dialog.format_secondary_text("Every paired phone is removed. You will need to pair again.")
+        dialog.add_button("Forget all", Gtk.ResponseType.YES)
+        response = dialog.run()
+        dialog.destroy()
+        if response != Gtk.ResponseType.YES:
+            return
+        for device in self.paired_devices:
+            device_id = str(device.get("deviceId", ""))
+            if DEVICE_ID_RE.fullmatch(device_id):
+                try:
+                    request("unpair " + device_id)
+                except (OSError, RuntimeError, ValueError) as error:
+                    self.show_error(str(error))
+                    break
+        self.refresh()
+
+    def run_diagnostics(self, _button):
+        doctor = shutil.which("orbit-doctor")
+        if not doctor:
+            self.set_notice("orbit-doctor was not found.")
+            return
+
+        def worker():
+            try:
+                result = subprocess.run([doctor], capture_output=True, text=True, timeout=20, check=False)
+                text = (result.stdout + result.stderr).strip() or "No output."
+            except (OSError, subprocess.SubprocessError) as error:
+                text = "Could not run diagnostics: {}".format(error)
+            GLib.idle_add(self.show_text, "Diagnostics", text)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def show_text(self, title, text):
+        dialog = Gtk.MessageDialog(
+            transient_for=self,
+            flags=Gtk.DialogFlags.MODAL,
+            message_type=Gtk.MessageType.INFO,
+            buttons=Gtk.ButtonsType.CLOSE,
+            text=title,
+        )
+        dialog.format_secondary_text(text)
+        dialog.run()
+        dialog.destroy()
+        return False
+
+    def clear_activity(self, _button):
+        self.settings["activityClearedAt"] = int(time.time())
+        save_settings(self.settings)
+        self._activity_rendered = None
+        self.refresh()
+
+    # ----- rendering -----
+
+    def update_home(self, status, paired, connected, reports):
+        name = str(status.get("deviceName", "This computer"))
+        self.home_pc["avatar"].set_content(load_photo("self"), name)
+        self.home_pc["name"].set_text(name)
+        self.home_pc["detail"].set_text("{} · port {}".format(os_name(), status.get("port", "?")))
+        self.home_pc["tag"].set_text("This Device")
+        self.set_pill(self.home_pc["state"], "Online", "online")
+
+        phone = paired[0] if paired else None
+        self.home_target = None
+        report = {}
+        if phone is None:
+            self.home_phone["avatar"].set_content(None, "?")
+            self.home_phone["name"].set_text("No phone paired")
+            self.home_phone["detail"].set_text("Open Orbit on your phone to pair")
+            self.set_pill(self.home_phone["state"], "Not paired", "offline")
+            self.home_summary.set_text("Pair your phone to get started.")
+            strip = ("offline", "No phone paired", "Open Orbit on your phone to pair")
+        else:
+            device_id = str(phone.get("deviceId", ""))
+            phone_name = str(phone.get("name", "Phone"))
+            is_connected = device_id in connected
+            report = reports.get(device_id) or {}
+            self.home_phone["avatar"].set_content(load_photo(device_id), phone_name)
+            self.home_phone["name"].set_text(phone_name)
+            extra = describe_device_status(report) if is_connected else ""
+            self.home_phone["detail"].set_text(extra or ("Waiting for connection" if not is_connected else ""))
+            self.set_pill(self.home_phone["state"], "Online" if is_connected else "Offline", "online" if is_connected else "offline")
+            if is_connected:
+                self.home_summary.set_text("Your devices are connected and ready to go.")
+                strip = ("online", "Connected", "Both devices are online")
+                if DEVICE_ID_RE.fullmatch(device_id):
+                    self.home_target = (device_id, phone_name)
+            else:
+                self.home_summary.set_text("Waiting for {} to connect.".format(phone_name))
+                strip = ("warning-text", "Waiting for {}".format(phone_name), "Your phone reconnects by itself when it is on the same Wi-Fi")
+        self.set_strip(*strip)
+        self.transfer_banner.set_visible(self.home_target is None)
+        self.notifications_state.set_text("Phone connected" if self.home_target else "Phone offline")
+        self.set_pill(self.notifications_state, "Phone connected" if self.home_target else "Phone offline", "online" if self.home_target else "offline")
+        self.update_info_cards(report if self.home_target else {})
+
+        cleared = self.settings.get("activityClearedAt", 0)
+        activity = [entry for entry in (status.get("activity") or []) if entry.get("at", 0) > cleared]
+        signature = json.dumps(activity)
+        if signature != self._activity_rendered:
+            self._activity_rendered = signature
+            clear_children(self.activity_box)
+            clear_children(self.history_box)
+            if not activity:
+                self.activity_box.pack_start(label("Nothing yet. Files you send or receive show up here.", "muted"), False, False, 0)
+            for entry in activity[:6]:
+                self.activity_box.pack_start(activity_row(entry), False, False, 0)
+            transfers = [entry for entry in activity if entry.get("kind") != "connection"]
+            if not transfers:
+                self.history_box.pack_start(empty_state("document-send-symbolic", "No transfers yet."), False, False, 0)
+            for entry in transfers:
+                self.history_box.pack_start(activity_row(entry), False, False, 0)
+            self.activity_box.show_all()
+            self.history_box.show_all()
+
+    def set_pill(self, widget, text, kind):
+        widget.set_text(text)
+        context = widget.get_style_context()
+        for other in ("online", "offline", "warning", "error"):
+            context.remove_class("pill-" + other)
+        context.add_class("pill-" + kind)
+
+    def set_strip(self, kind, title, detail):
+        context = self.strip_dot.get_style_context()
+        for other in ("online", "warning-text", "error-text", "muted"):
+            context.remove_class(other)
+        context.add_class({"offline": "muted"}.get(kind, kind))
+        self.strip_title.set_text(title)
+        self.strip_detail.set_text(detail)
+
+    def update_info_cards(self, report):
+        signature = json.dumps(report, sort_keys=True)
+        if signature == self._battery_rendered:
+            return
+        self._battery_rendered = signature
+        for box in (self.home_info_body, self.battery_body):
+            clear_children(box)
+        if not report:
+            self.home_info_body.pack_start(label("Connect your phone to see its details.", "muted"), False, False, 0)
+            self.battery_body.pack_start(empty_state("battery-good-symbolic", "Waiting for your phone to connect.", "Find devices", lambda _b: self.navigate("devices")), False, False, 0)
+            self.home_info_body.show_all()
+            self.battery_body.show_all()
+            return
+        rows = []
+        if report.get("osVersion"):
+            rows.append(value_row("System", str(report["osVersion"]), False))
+        battery = report.get("batteryPercent")
+        if isinstance(battery, int):
+            rows.append(progress_row("Battery {}%{}".format(battery, " · charging" if report.get("charging") else ""), battery / 100))
+        total = report.get("storageTotalBytes")
+        free = report.get("storageFreeBytes")
+        if isinstance(total, int) and isinstance(free, int) and total > 0:
+            used = max(0, total - free)
+            rows.append(progress_row("Storage {} / {}".format(format_bytes(used), format_bytes(total)), used / total))
+        for row in rows:
+            self.home_info_body.pack_start(row, False, False, 0)
+        self.home_info_body.show_all()
+
+        detail = card(10)
+        detail.pack_start(label(str(report.get("deviceName", "Phone")), "title"), False, False, 0)
+        updated = report.get("updatedAt")
+        if isinstance(updated, int):
+            detail.pack_start(label("Updated " + relative_time(updated), "muted"), False, False, 0)
+        for row in [
+            value_row("System", str(report.get("osVersion", "—")), False),
+            progress_row("Battery {}%{}".format(battery, " · charging" if report.get("charging") else ""), battery / 100) if isinstance(battery, int) else label("Battery: not reported", "muted"),
+        ]:
+            detail.pack_start(row, False, False, 0)
+        if isinstance(total, int) and isinstance(free, int) and total > 0:
+            used = max(0, total - free)
+            detail.pack_start(progress_row("Storage {} / {}".format(format_bytes(used), format_bytes(total)), used / total), False, False, 0)
+        self.battery_body.pack_start(detail, False, False, 0)
+        self.battery_body.show_all()
+
+    def update_advanced(self, status):
+        signature = json.dumps([status.get("deviceId"), status.get("fingerprint"), status.get("port")])
+        if signature == getattr(self, "_advanced_rendered", None):
+            return
+        self._advanced_rendered = signature
+        clear_children(self.advanced_box)
+        self.advanced_box.pack_start(value_row("Device ID", str(status.get("deviceId", "unknown"))), False, False, 0)
+        self.advanced_box.pack_start(value_row("Fingerprint", str(status.get("fingerprint", "unknown"))), False, False, 0)
+        self.advanced_box.pack_start(value_row("Protocol", "Orbit Link {} · TCP port {}".format(status.get("protocolVersion", "?"), status.get("port", "?"))), False, False, 0)
+        self.advanced_box.show_all()
+
+    def clear_devices(self):
+        clear_children(self.devices_list)
+
+    def render_devices(self, devices, connected, reports):
+        self.clear_devices()
+        if not devices:
+            self.devices_list.add(empty_state("phone-symbolic", "No devices paired yet."))
+            self.devices_list.show_all()
+            return
+
+        for device in devices:
+            device_id = str(device.get("deviceId", ""))
+            valid_id = bool(DEVICE_ID_RE.fullmatch(device_id))
+            online = device_id in connected
+            device_name = str(device.get("name", "Unknown device"))
+
+            row = Gtk.ListBoxRow()
+            line = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+            line.set_border_width(8)
+            row.add(line)
+            avatar = Avatar(48)
+            avatar.set_content(load_photo(device_id), device_name)
+            line.pack_start(avatar, False, False, 0)
+
+            details = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
+            details.pack_start(label(device_name, "title"), False, False, 0)
+            details.pack_start(pill("Connected" if online else "Offline", "online" if online else "offline"), False, False, 0)
+            summary = describe_device_status(reports.get(device_id, {}))
+            details.pack_start(label(summary if summary else device_id, "muted"), False, False, 0)
+            line.pack_start(details, True, True, 0)
+
+            if valid_id:
+                line.pack_end(push_button("Unpair", lambda _b, i=device_id, n=device_name: self.confirm_unpair(i, n), "destructive-action"), False, False, 0)
+                clipboard = push_button("Send clipboard", lambda _b, i=device_id: self.send_clipboard(i))
+                clipboard.set_sensitive(online)
+                line.pack_end(clipboard, False, False, 0)
+                send = push_button("Send file…", lambda _b, i=device_id, n=device_name: self.send_file(i, n))
+                send.set_sensitive(online)
+                line.pack_end(send, False, False, 0)
+            self.devices_list.add(row)
+        self.devices_list.show_all()
+
+    def refresh(self):
+        try:
+            status = request("status")
+            self.remote_enabled = bool(status.get("remoteControlEnabled"))
+            if self.remote_enabled:
+                self.remote_label.set_text("Remote input from your phone is ON (turns off when the service restarts).")
+                self.remote_button.set_label("Disable remote input")
+            else:
+                self.remote_label.set_text("Remote input from your phone is off.")
+                self.remote_button.set_label("Enable remote input")
+
+            pending = status.get("pending")
+            if pending:
+                self.pending_details.set_text(
+                    "{} wants to pair. Compare this code on both devices: {}".format(
+                        pending.get("deviceName", "Unknown device"),
+                        pending.get("code", "Unavailable"),
+                    )
+                )
+                self.pending_card.set_no_show_all(False)
+                self.pending_card.show_all()
+            else:
+                self.pending_card.hide()
+
+            paired = status.get("paired") or []
+            self.paired_devices = paired
+            connected = set(status.get("connected") or [])
+            reports = {
+                str(report.get("deviceId", "")): report
+                for report in (status.get("deviceStatus") or [])
+            }
+            self.update_home(status, paired, connected, reports)
+            self.update_advanced(status)
+            signature = json.dumps([paired, sorted(connected), reports], sort_keys=True)
+            if signature != self._rendered:
+                self._rendered = signature
+                self.render_devices(paired, connected, reports)
+        except (OSError, RuntimeError, ValueError, json.JSONDecodeError) as error:
+            self.set_strip("error-text", "Orbit service not running", "It should start when you sign in. {}".format(error))
+            self.pending_card.hide()
+            self.home_target = None
+            if self._rendered is not None:
+                self._rendered = None
+                self.render_devices([], set(), {})
+
+        return True
 
     def show_error(self, message):
         dialog = Gtk.MessageDialog(
@@ -519,107 +1534,6 @@ class OrbitWindow(Gtk.Window):
         dialog.format_secondary_text(message)
         dialog.run()
         dialog.destroy()
-
-    def build_home(self, page):
-        hero = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
-        hero.set_border_width(18)
-        add_class(hero, "hero")
-        page.pack_start(hero, False, False, 0)
-        welcome = Gtk.Label(label="Welcome back")
-        welcome.set_xalign(0)
-        add_class(welcome, "big")
-        hero.pack_start(welcome, False, False, 0)
-        self.home_summary = Gtk.Label(label="Looking for your devices…")
-        self.home_summary.set_xalign(0)
-        add_class(self.home_summary, "muted")
-        hero.pack_start(self.home_summary, False, False, 0)
-
-        cards = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14)
-        page.pack_start(cards, False, False, 0)
-        self.home_pc = self.device_card(cards, "This computer")
-        self.home_phone = self.device_card(cards, "Paired phone")
-
-        actions_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
-        actions_card.set_border_width(16)
-        add_class(actions_card, "card")
-        page.pack_start(actions_card, False, False, 0)
-        actions_title = Gtk.Label(label="Quick actions")
-        actions_title.set_xalign(0)
-        add_class(actions_title, "title")
-        actions_card.pack_start(actions_title, False, False, 0)
-        actions = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        actions_card.pack_start(actions, False, False, 0)
-        self.home_target = None
-        self.home_send_files = Gtk.Button.new_with_label("Send files…")
-        self.home_send_files.connect("clicked", lambda _b: self.home_target and self.send_file(*self.home_target))
-        actions.pack_start(self.home_send_files, False, False, 0)
-        self.home_send_clipboard = Gtk.Button.new_with_label("Send clipboard")
-        self.home_send_clipboard.connect("clicked", lambda _b: self.home_target and self.send_clipboard(self.home_target[0]))
-        actions.pack_start(self.home_send_clipboard, False, False, 0)
-
-        activity_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-        activity_card.set_border_width(16)
-        add_class(activity_card, "card")
-        page.pack_start(activity_card, True, True, 0)
-        activity_title = Gtk.Label(label="Recent activity")
-        activity_title.set_xalign(0)
-        add_class(activity_title, "title")
-        activity_card.pack_start(activity_title, False, False, 0)
-        self.activity_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-        activity_card.pack_start(self.activity_box, False, False, 0)
-        self._activity_rendered = None
-
-    def device_card(self, parent, heading):
-        card = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14)
-        card.set_border_width(16)
-        add_class(card, "card")
-        parent.pack_start(card, True, True, 0)
-        avatar = Avatar(64)
-        card.pack_start(avatar, False, False, 0)
-        text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-        card.pack_start(text, True, True, 0)
-        tag = Gtk.Label(label=heading)
-        tag.set_xalign(0)
-        add_class(tag, "accent")
-        text.pack_start(tag, False, False, 0)
-        name = Gtk.Label(label="—")
-        name.set_xalign(0)
-        add_class(name, "title")
-        text.pack_start(name, False, False, 0)
-        detail = Gtk.Label()
-        detail.set_xalign(0)
-        detail.set_line_wrap(True)
-        add_class(detail, "muted")
-        text.pack_start(detail, False, False, 0)
-        return {"avatar": avatar, "name": name, "detail": detail}
-
-    def build_settings(self, page):
-        card = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=16)
-        card.set_border_width(16)
-        add_class(card, "card")
-        page.pack_start(card, False, False, 0)
-        self.settings_avatar = Avatar(96)
-        self.settings_avatar.set_content(load_photo("self"), "Orbit")
-        card.pack_start(self.settings_avatar, False, False, 0)
-        column = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-        card.pack_start(column, True, True, 0)
-        title = Gtk.Label(label="This computer's picture")
-        title.set_xalign(0)
-        add_class(title, "title")
-        column.pack_start(title, False, False, 0)
-        hint = Gtk.Label(label="Shown on your phone and here. Any image works; it is cropped to a square.")
-        hint.set_xalign(0)
-        hint.set_line_wrap(True)
-        add_class(hint, "muted")
-        column.pack_start(hint, False, False, 0)
-        buttons = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        column.pack_start(buttons, False, False, 0)
-        choose = Gtk.Button.new_with_label("Choose picture…")
-        choose.connect("clicked", self.choose_photo)
-        buttons.pack_start(choose, False, False, 0)
-        remove = Gtk.Button.new_with_label("Remove")
-        remove.connect("clicked", self.remove_photo)
-        buttons.pack_start(remove, False, False, 0)
 
     def choose_photo(self, _button):
         dialog = Gtk.FileChooserDialog(
@@ -665,63 +1579,6 @@ class OrbitWindow(Gtk.Window):
 
         threading.Thread(target=worker, daemon=True).start()
         self.refresh()
-
-    def update_home(self, status, paired, connected, reports):
-        name = str(status.get("deviceName", "This computer"))
-        self.home_pc["avatar"].set_content(load_photo("self"), name)
-        self.home_pc["name"].set_text(name)
-        self.home_pc["detail"].set_text("Online · port {}".format(status.get("port", "?")))
-
-        phone = paired[0] if paired else None
-        self.home_target = None
-        if phone is None:
-            self.home_phone["avatar"].set_content(None, "?")
-            self.home_phone["name"].set_text("No phone paired")
-            self.home_phone["detail"].set_text("Open Orbit on your phone to pair")
-            self.home_summary.set_text("Pair your phone to get started.")
-        else:
-            device_id = str(phone.get("deviceId", ""))
-            phone_name = str(phone.get("name", "Phone"))
-            is_connected = device_id in connected
-            self.home_phone["avatar"].set_content(load_photo(device_id), phone_name)
-            self.home_phone["name"].set_text(phone_name)
-            detail = "Online" if is_connected else "Offline"
-            extra = describe_device_status(reports.get(device_id) or {}) if is_connected else ""
-            self.home_phone["detail"].set_text(detail + (" · " + extra if extra else ""))
-            self.home_summary.set_text(
-                "Your devices are connected and ready." if is_connected else "Waiting for {} to connect.".format(phone_name)
-            )
-            if is_connected and DEVICE_ID_RE.fullmatch(device_id):
-                self.home_target = (device_id, phone_name)
-        self.home_send_files.set_sensitive(self.home_target is not None)
-        self.home_send_clipboard.set_sensitive(self.home_target is not None)
-
-        activity = status.get("activity") or []
-        signature = json.dumps(activity)
-        if signature != self._activity_rendered:
-            self._activity_rendered = signature
-            for child in self.activity_box.get_children():
-                self.activity_box.remove(child)
-            if not activity:
-                empty = Gtk.Label(label="Nothing yet. Files you send or receive show up here.")
-                empty.set_xalign(0)
-                add_class(empty, "muted")
-                self.activity_box.pack_start(empty, False, False, 0)
-            markers = {"connection": "●", "sent": "↑", "received": "↓", "failure": "!"}
-            for entry in activity[:6]:
-                row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
-                marker = Gtk.Label(label=markers.get(entry.get("kind"), "•"))
-                add_class(marker, "accent")
-                row.pack_start(marker, False, False, 0)
-                text = Gtk.Label(label=str(entry.get("text", "")))
-                text.set_xalign(0)
-                text.set_ellipsize(3)
-                row.pack_start(text, True, True, 0)
-                when = Gtk.Label(label=relative_time(entry.get("at", 0)))
-                add_class(when, "muted")
-                row.pack_end(when, False, False, 0)
-                self.activity_box.pack_start(row, False, False, 0)
-            self.activity_box.show_all()
 
     def check_requirements(self):
         """Asks orbit-doctor which optional packages are missing and shows the install command."""
@@ -947,135 +1804,12 @@ class OrbitWindow(Gtk.Window):
         if response == Gtk.ResponseType.YES:
             self.run_action("unpair " + device_id)
 
-    def clear_devices(self):
-        for child in self.devices_list.get_children():
-            self.devices_list.remove(child)
 
-    def render_devices(self, devices, connected, reports):
-        self.clear_devices()
-        if not devices:
-            empty = Gtk.Label(label="No paired devices yet")
-            empty.set_xalign(0)
-            add_class(empty, "muted")
-            self.devices_list.add(empty)
-            self.devices_list.show_all()
-            return
-
-        for device in devices:
-            device_id = str(device.get("deviceId", ""))
-            valid_id = bool(DEVICE_ID_RE.fullmatch(device_id))
-            online = device_id in connected
-            device_name = str(device.get("name", "Unknown device"))
-
-            row = Gtk.ListBoxRow()
-            line = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
-            line.set_border_width(7)
-            row.add(line)
-
-            details = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
-            name = Gtk.Label(label=device_name)
-            name.set_xalign(0)
-            add_class(name, "title")
-            details.pack_start(name, False, False, 0)
-
-            state = Gtk.Label(label="● Connected" if online else "○ Offline")
-            state.set_xalign(0)
-            add_class(state, "online" if online else "muted")
-            details.pack_start(state, False, False, 0)
-
-            summary = describe_device_status(reports.get(device_id, {}))
-            subtitle = Gtk.Label(label=summary if summary else device_id)
-            subtitle.set_xalign(0)
-            add_class(subtitle, "muted")
-            details.pack_start(subtitle, False, False, 0)
-            line.pack_start(details, True, True, 0)
-
-            if valid_id:
-                unpair = Gtk.Button.new_with_label("Unpair")
-                add_class(unpair, "destructive-action")
-                unpair.connect(
-                    "clicked",
-                    lambda _button, i=device_id, n=device_name: self.confirm_unpair(i, n),
-                )
-                line.pack_end(unpair, False, False, 0)
-
-                clipboard = Gtk.Button.new_with_label("Send clipboard")
-                clipboard.set_sensitive(online)
-                clipboard.connect(
-                    "clicked", lambda _button, i=device_id: self.send_clipboard(i)
-                )
-                line.pack_end(clipboard, False, False, 0)
-
-                send = Gtk.Button.new_with_label("Send file…")
-                send.set_sensitive(online)
-                send.connect(
-                    "clicked",
-                    lambda _button, i=device_id, n=device_name: self.send_file(i, n),
-                )
-                line.pack_end(send, False, False, 0)
-
-            self.devices_list.add(row)
-
-        self.devices_list.show_all()
-
-    def refresh(self):
-        try:
-            status = request("status")
-            device_name = str(status.get("deviceName", "Orbit device"))
-            protocol = status.get("protocolVersion", "?")
-            port = status.get("port", "?")
-            self.status_title.set_text(device_name + " is ready")
-            self.status_details.set_text(
-                "Device ID: {}\nOrbit Link protocol {} • TCP port {}".format(
-                    status.get("deviceId", "unknown"), protocol, port
-                )
-            )
-
-            self.remote_enabled = bool(status.get("remoteControlEnabled"))
-            if self.remote_enabled:
-                self.remote_label.set_text(
-                    "Remote input from your phone is ON (turns off when the service restarts)"
-                )
-                self.remote_button.set_label("Disable remote input")
-            else:
-                self.remote_label.set_text("Remote input from your phone is off")
-                self.remote_button.set_label("Enable remote input")
-
-            pending = status.get("pending")
-            if pending:
-                self.pending_details.set_text(
-                    "{} wants to pair. Compare this code on both devices: {}".format(
-                        pending.get("deviceName", "Unknown device"),
-                        pending.get("code", "Unavailable"),
-                    )
-                )
-                self.pending_card.show_all()
-            else:
-                self.pending_card.hide()
-
-            paired = status.get("paired") or []
-            connected = set(status.get("connected") or [])
-            reports = {
-                str(report.get("deviceId", "")): report
-                for report in (status.get("deviceStatus") or [])
-            }
-            self.update_home(status, paired, connected, reports)
-            signature = json.dumps([paired, sorted(connected), reports], sort_keys=True)
-            if signature != self._rendered:
-                self._rendered = signature
-                self.render_devices(paired, connected, reports)
-        except (OSError, RuntimeError, ValueError, json.JSONDecodeError) as error:
-            self.status_title.set_text("Orbit daemon unavailable")
-            self.status_details.set_text(
-                "The background service is not responding. It should start automatically "
-                "when you sign in.\n" + str(error)
-            )
-            self.pending_card.hide()
-            if self._rendered is not None:
-                self._rendered = None
-                self.render_devices([], set(), {})
-
-        return True
+def installed_version_label():
+    build = installed_build()
+    if build <= 0:
+        return "dev"
+    return "{}.{}.{}".format(build // 1_000_000, build // 1_000 % 1_000, build % 1_000)
 
 
 def main():
@@ -1088,11 +1822,14 @@ def main():
     )
 
     window = OrbitWindow()
-    # show_all() would reveal the pairing card even when no request is pending.
-    pairing_pending = window.pending_card.get_visible()
     window.show_all()
-    if not pairing_pending:
+    if not window.pending_card.get_visible():
         window.pending_card.hide()
+    window.update_card.hide()
+    window.missing_card.hide()
+    window.navigate("home")
+    if "--background" in sys.argv and window.tray.available():
+        window.hide()
     Gtk.main()
 
 

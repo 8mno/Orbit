@@ -8,7 +8,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.ui.Modifier
-import app.orbit.android.ui.ConnectScreen
+import app.orbit.android.ui.OrbitShell
 import app.orbit.android.ui.theme.OrbitTheme
 
 class MainActivity : ComponentActivity() {
@@ -19,7 +19,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             OrbitTheme {
                 Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                    ConnectScreen(controller)
+                    OrbitShell(controller)
                 }
             }
         }
