@@ -121,6 +121,15 @@ impl State {
         trust.save()
     }
 
+    /// Updates a paired device's display name (the phone was renamed); saves only on change.
+    pub fn rename_trusted(&self, device_id: &str, name: &str) -> orbit_net::Result<()> {
+        let mut trust = self.trust.lock().unwrap();
+        if trust.rename(device_id, name) {
+            trust.save()?;
+        }
+        Ok(())
+    }
+
     /// Removes a paired device; returns whether it existed.
     pub fn unpair(&self, device_id: &str) -> orbit_net::Result<bool> {
         let mut trust = self.trust.lock().unwrap();

@@ -17,6 +17,10 @@ class OrbitApp : Application() {
         Log.e("Orbit", "Background task failed", error)
     }
 
+    val updates: app.orbit.android.update.UpdateManager by lazy {
+        app.orbit.android.update.UpdateManager(this, CoroutineScope(SupervisorJob() + Dispatchers.Default + failureHandler))
+    }
+
     val controller: LinkController by lazy {
         LinkController(this, CoroutineScope(SupervisorJob() + Dispatchers.Default + failureHandler))
     }

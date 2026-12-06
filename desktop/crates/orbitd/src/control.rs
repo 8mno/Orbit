@@ -85,15 +85,11 @@ pub async fn handle_control(state: Arc<State>, mut stream: UnixStream) -> Result
         }
     } else if command == "refresh-photo" {
         // The window saved a new picture; push it to every connected phone.
-        match crate::photo::own_packet() {
-            Some(packet) => {
-                for device in state.status().connected {
-                    let _ = state.send_to_device(&device, packet.clone()).await;
-                }
-                ok()
-            }
-            None => error("no photo has been chosen"),
+        let packet = crate::photo::own_packet().unwrap_or_else(crate::photo::removal_packet);
+        for device in state.status().connected {
+            let _ = state.send_to_device(&device, packet.clone()).await;
         }
+        ok()
     } else if let Some(arguments) = command.strip_prefix("remote ") {
         let mut parts = arguments.splitn(3, ' ');
         let device_id = parts.next().unwrap_or("");

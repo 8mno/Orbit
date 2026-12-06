@@ -24,4 +24,23 @@ class UpdaterTest {
         assertNull(parseLatestRelease(release("build-12", "orbit-android.apk", "https://x/y")))
         assertNull(parseLatestRelease(release("v0.1.3", "orbit-android.apk", "http://insecure/y")))
     }
+
+    @Test
+    fun readsNotesAndChecksumAsset() {
+        val json = """{"tag_name":"v0.1.9","body":"## What's new\n- Faster","assets":[
+            {"name":"SHA256SUMS","browser_download_url":"https://x/sums","size":9},
+            {"name":"orbit-android.apk","browser_download_url":"https://x/apk","size":42}]}"""
+        val info = parseLatestRelease(json)!!
+        assertEquals("https://x/sums", info.sumsUrl)
+        assertEquals(true, info.notes.contains("Faster"))
+    }
+
+    @Test
+    fun findsTheDigestForAFile() {
+        val digest = "a".repeat(64)
+        val sums = "$digest  orbit-android.apk\n${"b".repeat(64)}  orbit-desktop.deb\n"
+        assertEquals(digest, checksumFor(sums, "orbit-android.apk"))
+        assertNull(checksumFor(sums, "missing.apk"))
+        assertNull(checksumFor("nothex  orbit-android.apk", "orbit-android.apk"))
+    }
 }

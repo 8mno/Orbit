@@ -101,6 +101,7 @@ data class ActivityEntry(val kind: ActivityKind, val text: String, val at: Long)
 
 private sealed interface Command {
     data object SendPhoto : Command
+    data object SendStatus : Command
     data object RequestPairing : Command
     data object Accept : Command
     data object Reject : Command
@@ -148,16 +149,21 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
         mutableActivity.value = (listOf(ActivityEntry(kind, text, System.currentTimeMillis())) + mutableActivity.value).take(30)
     }
 
+    private val mutablePhotoStatus = MutableStateFlow<String?>(null)
+    /** The outcome of the last picture change, for the settings screen. */
+    val photoStatus: StateFlow<String?> = mutablePhotoStatus.asStateFlow()
+
     /** Sets this phone's picture and shares it with the connected desktop. */
     fun setOwnPhoto(uri: Uri) {
         scope.launch(Dispatchers.IO) {
             try {
                 photos.setOwn(uri)
                 mutablePhotoVersion.value += 1
+                mutablePhotoStatus.value = if (mutableState.value is LinkState.Connected) "Picture updated." else "Picture saved. Your PC gets it when it connects."
                 post(Command.SendPhoto)
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
-                mutableTransferStatus.value = "Cannot use that picture: ${describe(e)}"
+                mutablePhotoStatus.value = "Cannot use that picture: ${describe(e)}"
             }
         }
     }
@@ -165,6 +171,8 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
     fun removeOwnPhoto() {
         photos.clearOwn()
         mutablePhotoVersion.value += 1
+        mutablePhotoStatus.value = "Picture removed."
+        post(Command.SendPhoto)
     }
 
     init {
@@ -213,6 +221,7 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
         val clean = name.trim()
         if (clean.isEmpty() || clean.length > 64 || clean.any { it.isISOControl() }) return false
         prefs.edit().putString("deviceName", clean).apply()
+        post(Command.SendStatus)
         return true
     }
 
@@ -560,8 +569,12 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
         }
 
         suspend fun sendOwnPhoto() {
-            val bytes = withContext(Dispatchers.IO) { photos.ownBytes() } ?: return
-            send(Packet.create("orbit.device.photo", JSONObject().put("data", Base64.encodeToString(bytes, Base64.NO_WRAP))))
+            val bytes = withContext(Dispatchers.IO) { photos.ownBytes() }
+            if (bytes == null) {
+                send(Packet.create("orbit.device.photo", JSONObject().put("removed", true)))
+            } else {
+                send(Packet.create("orbit.device.photo", JSONObject().put("data", Base64.encodeToString(bytes, Base64.NO_WRAP))))
+            }
         }
 
         fun startKeepAlive() {
@@ -651,7 +664,10 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
                                         LinkState.Connected(current.peer, System.currentTimeMillis() - sentAt)
                                 }
                             }
-                            "orbit.device.photo" -> if (trust.isTrusted(peer.fingerprint)) {
+                            "orbit.device.photo" -> if (trust.isTrusted(peer.fingerprint) && packet.body.optBoolean("removed")) {
+                                withContext(Dispatchers.IO) { photos.clearPeer(peer.deviceId) }
+                                mutablePhotoVersion.value += 1
+                            } else if (trust.isTrusted(peer.fingerprint)) {
                                 val bytes = runCatching { Base64.decode(packet.body.optString("data"), Base64.NO_WRAP) }.getOrNull()
                                 if (bytes != null && withContext(Dispatchers.IO) { photos.savePeer(peer.deviceId, bytes) }) {
                                     mutablePhotoVersion.value += 1
@@ -990,6 +1006,7 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
                         }
 
                         Command.SendPhoto -> if (mutableState.value is LinkState.Connected) sendOwnPhoto()
+                        Command.SendStatus -> if (mutableState.value is LinkState.Connected) sendDeviceStatus()
 
                         Command.Ping -> if (mutableState.value is LinkState.Connected) {
                             send(Packet.create("orbit.ping", JSONObject().put("sentAt", System.currentTimeMillis())))
