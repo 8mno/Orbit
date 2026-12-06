@@ -2,6 +2,7 @@
 # Entry point of the Orbit AppImage.
 #
 #   Orbit.AppImage                     check requirements, start the background service, open the window
+#   Orbit.AppImage --background        same, but keep the window in the tray
 #   Orbit.AppImage doctor              only check requirements
 #   Orbit.AppImage ctl <command...>    run orbitctl (for example: ctl status)
 #   Orbit.AppImage daemon              run the background service in the foreground
@@ -45,7 +46,7 @@ case "${1:-}" in
     exit 0 ;;
   --remove-autostart) rm -f "$AUTOSTART_FILE"; echo "Autostart removed."; exit 0 ;;
   -h|--help) sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
-  "") ;;
+  ""|--background) ;;
   *) echo "Unknown option: $1 (try --help)" >&2; exit 64 ;;
 esac
 
@@ -74,4 +75,4 @@ $STATE_DIR/orbitd.log"
   fi
 fi
 
-exec orbit-ui
+exec orbit-ui "$@"
