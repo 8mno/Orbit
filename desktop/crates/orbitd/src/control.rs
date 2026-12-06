@@ -47,9 +47,7 @@ pub async fn handle_control(state: Arc<State>, mut stream: UnixStream) -> Result
         // `send-text <device id> <JSON string>`: the JSON string keeps newlines on one line.
         let (device_id, payload) = arguments.split_once(' ').unwrap_or(("", ""));
         match serde_json::from_str::<String>(payload) {
-            Ok(text)
-                if !text.is_empty() && text.len() <= crate::clipboard::MAX_CLIPBOARD_BYTES =>
-            {
+            Ok(text) if !text.is_empty() && text.len() <= crate::clipboard::MAX_CLIPBOARD_BYTES => {
                 match state
                     .send_to_device(
                         device_id,

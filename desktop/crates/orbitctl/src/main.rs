@@ -37,7 +37,10 @@ fn main() -> ExitCode {
         ),
         ["send-text", id, text @ ..] if !text.is_empty() => {
             let payload = serde_json::Value::String(text.join(" ")).to_string();
-            command(&format!("send-text {id} {payload}"), "Text sent to the paired device.")
+            command(
+                &format!("send-text {id} {payload}"),
+                "Text sent to the paired device.",
+            )
         }
         ["notify", id, title, text @ ..] => {
             let title = title.replace(['\n', '\r', '\t'], " ");
