@@ -31,7 +31,7 @@ QUICK_TIMEOUT = 2.0
 TRANSFER_TIMEOUT = 3600.0
 RELEASE_API = "https://api.github.com/repos/8mno/Orbit/releases/latest"
 RELEASE_URL_PREFIX = "https://github.com/8mno/Orbit/releases/download/"
-CHECK_INTERVAL_SECONDS = 24 * 3600
+CHECK_INTERVAL_SECONDS = 6 * 3600
 DEVICE_ID_RE = re.compile(r"^[0-9a-f]{32}$")
 
 CSS = b"""
@@ -678,6 +678,37 @@ def activity_row(entry):
     return row
 
 
+def clipboard_row(entry, on_copy):
+    row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+    marker = Gtk.Label(label="\u2193" if entry.get("direction") == "received" else "\u2191")
+    add_class(marker, "accent")
+    row.pack_start(marker, False, False, 0)
+    text = str(entry.get("text", ""))
+    shown = " ".join(text.split())[:160]
+    preview = label(shown)
+    preview.set_ellipsize(3)
+    preview.set_tooltip_text(text[:600])
+    row.pack_start(preview, True, True, 0)
+    row.pack_end(push_button("Copy", lambda _b: on_copy(text)), False, False, 0)
+    row.pack_end(label(relative_time(entry.get("at", 0)), "muted"), False, False, 0)
+    return row
+
+
+def notification_row(entry):
+    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+    head = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+    app = str(entry.get("app", "")).rsplit(".", 1)[-1] or "app"
+    title = label("{} \u00b7 {}".format(app, entry.get("title", "")), "title")
+    title.set_ellipsize(3)
+    head.pack_start(title, True, True, 0)
+    head.pack_end(label(relative_time(entry.get("at", 0)), "muted"), False, False, 0)
+    box.pack_start(head, False, False, 0)
+    body = label(" ".join(str(entry.get("body", "")).split())[:240], "muted")
+    body.set_ellipsize(3)
+    box.pack_start(body, False, False, 0)
+    return box
+
+
 NAV_ITEMS = [
     ("home", "Home", "go-home-symbolic"),
     ("transfer", "File Transfer", "document-send-symbolic"),
@@ -804,6 +835,34 @@ class OrbitWindow(Gtk.Window):
             self.check_updates(manual=False)
         self.refresh()
         GLib.timeout_add_seconds(POLL_SECONDS, self.refresh)
+        GLib.timeout_add_seconds(1800, self.periodic_update_check)
+
+    def periodic_update_check(self):
+        if self.settings["autoUpdateCheck"]:
+            self.check_updates(manual=False)
+        return True
+
+    def notify_update(self, latest):
+        """Shows a desktop notification once per new version, even while the window is hidden."""
+        marker = config_dir() / "update-notified"
+        try:
+            if marker.read_text().strip() == latest["version"]:
+                return
+        except OSError:
+            pass
+        try:
+            marker.parent.mkdir(parents=True, exist_ok=True)
+            marker.write_text(latest["version"])
+        except OSError:
+            pass
+        try:
+            subprocess.Popen(
+                ["notify-send", "-a", "Orbit", "-i", "orbit", "Orbit update available",
+                 "Version {} is ready. Open Orbit > Settings > Updates to install it.".format(latest["version"])],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            )
+        except OSError:
+            pass
 
     # ----- window behaviour -----
 
@@ -1097,8 +1156,17 @@ class OrbitWindow(Gtk.Window):
                 continue
             if os.path.isfile(path):
                 paths.append(path)
+            elif os.path.isdir(path):
+                for folder, _dirs, names in os.walk(path):
+                    for name in sorted(names):
+                        full = os.path.join(folder, name)
+                        if os.path.isfile(full) and not os.path.islink(full):
+                            paths.append(full)
+        if len(paths) > 500:
+            self.set_notice("That is {} files; drop at most 500 at a time.".format(len(paths)))
+            return
         if not paths:
-            self.set_notice("Only files can be sent; folders are not supported yet.")
+            self.set_notice("Nothing to send in what you dropped.")
             return
         if self.home_target is None:
             self.set_notice("Connect your phone first.")
@@ -1129,7 +1197,8 @@ class OrbitWindow(Gtk.Window):
         history = card(8)
         page.pack_start(history, False, False, 0)
         history.pack_start(label("Clipboard history", "title"), False, False, 0)
-        history.pack_start(empty_state("edit-paste-symbolic", "A list of recent clipboard items is coming in a later update."), False, False, 0)
+        self.clipboard_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        history.pack_start(self.clipboard_box, False, False, 0)
 
     def build_notifications(self):
         page = self.new_page("notifications", "Notifications")
@@ -1142,7 +1211,8 @@ class OrbitWindow(Gtk.Window):
         listing = card(8)
         page.pack_start(listing, False, False, 0)
         listing.pack_start(label("Recent", "title"), False, False, 0)
-        listing.pack_start(empty_state("preferences-system-notifications-symbolic", "A list of past phone notifications is coming in a later update."), False, False, 0)
+        self.notification_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        listing.pack_start(self.notification_box, False, False, 0)
 
     def build_remote(self):
         page = self.new_page("remote", "Remote Control")
@@ -1432,6 +1502,13 @@ class OrbitWindow(Gtk.Window):
         self.set_pill(self.notifications_state, "Phone connected" if self.home_target else "Phone offline", "online" if self.home_target else "offline")
         self.update_info_cards(report if self.home_target else {})
 
+        self.render_list("clipboard", self.clipboard_box, status.get("clipboardHistory") or [],
+                         lambda e: clipboard_row(e, self.copy_to_clipboard),
+                         ("edit-paste-symbolic", "Nothing yet. Text copied on your phone or sent to it shows up here."))
+        self.render_list("notifications", self.notification_box, status.get("notifications") or [],
+                         notification_row,
+                         ("preferences-system-notifications-symbolic", "No phone notifications yet."))
+
         running = status.get("transfers") or []
         for box, holder in ((self.home_transfers_box, self.home_transfers_card), (self.transfer_active_box, self.transfer_active_card)):
             clear_children(box)
@@ -1458,6 +1535,25 @@ class OrbitWindow(Gtk.Window):
                 self.history_box.pack_start(activity_row(entry), False, False, 0)
             self.activity_box.show_all()
             self.history_box.show_all()
+
+    def render_list(self, key, box, items, make_row, empty):
+        rendered = getattr(self, "_rendered_lists", None)
+        if rendered is None:
+            rendered = self._rendered_lists = {}
+        signature = json.dumps(items)
+        if rendered.get(key) == signature:
+            return
+        rendered[key] = signature
+        clear_children(box)
+        if not items:
+            box.pack_start(empty_state(*empty), False, False, 0)
+        for entry in items:
+            box.pack_start(make_row(entry), False, False, 0)
+        box.show_all()
+
+    def copy_to_clipboard(self, text):
+        Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD).set_text(text, -1)
+        self.set_notice("Copied.")
 
     def set_pill(self, widget, text, kind):
         widget.set_text(text)
@@ -1747,6 +1843,7 @@ class OrbitWindow(Gtk.Window):
         threading.Thread(target=worker, daemon=True).start()
 
     def show_update(self, latest):
+        self.notify_update(latest)
         self.update_release = latest
         self.update_button.set_sensitive(True)
         self.restart_button.hide()

@@ -42,6 +42,24 @@ pub struct ActivityItem {
     pub at: u64,
 }
 
+/// One entry of the clipboard history.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClipboardItem {
+    pub text: String,
+    /// `received` from the phone or `sent` to it.
+    pub direction: String,
+    pub at: u64,
+}
+
+/// A phone notification that was forwarded to this desktop.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NotificationItem {
+    pub app: String,
+    pub title: String,
+    pub body: String,
+    pub at: u64,
+}
+
 /// A file transfer that is currently running, in either direction.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -80,6 +98,12 @@ pub struct StatusReply {
     /// Newest first.
     #[serde(default)]
     pub activity: Vec<ActivityItem>,
+    /// Newest first, at most 20.
+    #[serde(default)]
+    pub clipboard_history: Vec<ClipboardItem>,
+    /// Newest first, at most 30.
+    #[serde(default)]
+    pub notifications: Vec<NotificationItem>,
     /// File transfers in progress right now.
     #[serde(default)]
     pub transfers: Vec<TransferProgress>,

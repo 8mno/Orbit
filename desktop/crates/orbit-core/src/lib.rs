@@ -8,7 +8,8 @@ mod packet;
 mod reader;
 
 pub use control::{
-    ActivityItem, DeviceStatus, PairedDevice, PendingPairing, StatusReply, TransferProgress,
+    ActivityItem, ClipboardItem, DeviceStatus, NotificationItem, PairedDevice, PendingPairing,
+    StatusReply, TransferProgress,
 };
 pub use packet::{Error, Packet, DATA_PACKET, MAX_PAYLOAD_SIZE, PROTOCOL_VERSION};
 pub use reader::{PacketReader, MAX_PACKET_SIZE};
