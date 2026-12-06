@@ -127,6 +127,10 @@ impl IncomingTransfer {
     }
 
     /// Bytes already stored; the sender continues from this offset.
+    pub fn expected_size(&self) -> u64 {
+        self.expected_size
+    }
+
     pub fn received(&self) -> u64 {
         self.received
     }
@@ -319,6 +323,14 @@ pub async fn send_file(state: &State, device_id: &str, source: &Path) -> Result<
     }
 
     let mut result = state.begin_outgoing_result(device_id.to_string(), transfer_id.clone());
+    state.progress_start(
+        &transfer_id,
+        device_id,
+        &name,
+        "sending",
+        resume_from,
+        metadata.len(),
+    );
     let transfer_result = async {
         let mut file = File::open(source).await.map_err(|e| e.to_string())?;
         let mut hasher = Sha256::new();
@@ -354,6 +366,7 @@ pub async fn send_file(state: &State, device_id: &str, source: &Path) -> Result<
                 )
                 .await?;
             offset += count as u64;
+            state.progress_update(&transfer_id, offset);
         }
         state
             .send_to_device(
@@ -370,6 +383,7 @@ pub async fn send_file(state: &State, device_id: &str, source: &Path) -> Result<
         Ok::<(), String>(())
     }
     .await;
+    state.progress_end(&transfer_id);
     if let Err(error) = transfer_result {
         state.resolve_outgoing_result(&transfer_id, false);
         let _ = state

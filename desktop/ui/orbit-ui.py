@@ -640,6 +640,26 @@ def progress_row(text, fraction):
     return box
 
 
+def format_size(count):
+    value = float(count)
+    for unit in ("B", "KB", "MB", "GB"):
+        if value < 1024 or unit == "GB":
+            return "{:.0f} {}".format(value, unit) if unit == "B" else "{:.1f} {}".format(value, unit)
+        value /= 1024
+
+
+def transfer_row(entry):
+    total = entry.get("total") or 0
+    done = entry.get("done") or 0
+    fraction = done / total if total else 0.0
+    verb = "Sending" if entry.get("direction") == "sending" else "Receiving"
+    speed = entry.get("bytesPerSecond") or 0
+    text = "{} {} · {}% · {} of {}".format(verb, entry.get("name", "file"), int(fraction * 100), format_size(done), format_size(total))
+    if speed:
+        text += " · {}/s".format(format_size(speed))
+    return progress_row(text, fraction)
+
+
 def clear_children(container):
     for child in container.get_children():
         container.remove(child)
@@ -1000,6 +1020,13 @@ class OrbitWindow(Gtk.Window):
         self.home_info.pack_start(label("Device Info", "title"), False, False, 0)
         self.home_info.pack_start(self.home_info_body, False, False, 0)
 
+        self.home_transfers_card = card(8)
+        self.home_transfers_card.set_no_show_all(True)
+        self.home_transfers_card.pack_start(label("Transferring", "title"), False, False, 0)
+        self.home_transfers_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        self.home_transfers_card.pack_start(self.home_transfers_box, False, False, 0)
+        page.pack_start(self.home_transfers_card, False, False, 0)
+
         activity_card = card(8)
         page.pack_start(activity_card, False, False, 0)
         heading = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
@@ -1018,6 +1045,12 @@ class OrbitWindow(Gtk.Window):
         switcher.set_stack(tabs)
         switcher.set_halign(Gtk.Align.START)
         page.pack_start(switcher, False, False, 0)
+        self.transfer_active_card = card(8)
+        self.transfer_active_card.set_no_show_all(True)
+        self.transfer_active_card.pack_start(label("In progress", "title"), False, False, 0)
+        self.transfer_active_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        self.transfer_active_card.pack_start(self.transfer_active_box, False, False, 0)
+        page.pack_start(self.transfer_active_card, False, False, 0)
         page.pack_start(tabs, False, False, 0)
 
         send = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
@@ -1398,6 +1431,14 @@ class OrbitWindow(Gtk.Window):
         self.notifications_state.set_text("Phone connected" if self.home_target else "Phone offline")
         self.set_pill(self.notifications_state, "Phone connected" if self.home_target else "Phone offline", "online" if self.home_target else "offline")
         self.update_info_cards(report if self.home_target else {})
+
+        running = status.get("transfers") or []
+        for box, holder in ((self.home_transfers_box, self.home_transfers_card), (self.transfer_active_box, self.transfer_active_card)):
+            clear_children(box)
+            for entry in running:
+                box.pack_start(transfer_row(entry), False, False, 0)
+            box.show_all()
+            holder.set_visible(bool(running))
 
         cleared = self.settings.get("activityClearedAt", 0)
         activity = [entry for entry in (status.get("activity") or []) if entry.get("at", 0) > cleared]

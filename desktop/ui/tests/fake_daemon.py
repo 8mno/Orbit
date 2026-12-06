@@ -39,6 +39,9 @@ def main():
         "remoteControlEnabled": False,
         "pending": {"deviceId": "e" * 32, "deviceName": "New Phone", "code": "123456"},
         "connected": [device],
+        "transfers": [
+            {"id": "t1", "deviceId": "a" * 32, "name": "holiday-video.mp4", "direction": "sending", "done": 734003200, "total": 2147483648, "bytesPerSecond": 9437184}
+        ],
         "activity": [
             {"kind": "sent", "text": "Sent photo.jpg", "at": now - 30},
             {"kind": "received", "text": "Received notes.txt", "at": now - 300},

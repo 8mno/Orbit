@@ -3,7 +3,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
 use orbit_core::{
-    ActivityItem, DeviceStatus, Packet, PairedDevice, PendingPairing, StatusReply, PROTOCOL_VERSION,
+    ActivityItem, DeviceStatus, Packet, PairedDevice, PendingPairing, StatusReply,
+    TransferProgress, PROTOCOL_VERSION,
 };
 use orbit_net::pairing::verification_code;
 use orbit_net::{Identity, TrustStore};
@@ -34,6 +35,13 @@ pub struct State {
     device_status: Mutex<HashMap<String, DeviceStatus>>,
     remote_control_enabled: AtomicBool,
     activity: Mutex<VecDeque<ActivityItem>>,
+    progress: Mutex<HashMap<String, Progress>>,
+}
+
+struct Progress {
+    info: TransferProgress,
+    started: std::time::Instant,
+    base: u64,
 }
 
 impl State {
@@ -50,6 +58,7 @@ impl State {
             device_status: Mutex::new(HashMap::new()),
             activity: Mutex::new(VecDeque::new()),
             remote_control_enabled: AtomicBool::new(false),
+            progress: Mutex::new(HashMap::new()),
         }
     }
 
@@ -279,7 +288,63 @@ impl State {
             pending: self.pending_info(),
             connected: self.connections.lock().unwrap().keys().cloned().collect(),
             activity: self.activity.lock().unwrap().iter().cloned().collect(),
+            transfers: self.transfers_in_progress(),
         }
+    }
+
+    /// Starts tracking a running transfer; `done` is the part that already exists (resume).
+    pub fn progress_start(
+        &self,
+        id: &str,
+        device_id: &str,
+        name: &str,
+        direction: &str,
+        done: u64,
+        total: u64,
+    ) {
+        self.progress.lock().unwrap().insert(
+            id.to_string(),
+            Progress {
+                info: TransferProgress {
+                    id: id.to_string(),
+                    device_id: device_id.to_string(),
+                    name: name.to_string(),
+                    direction: direction.to_string(),
+                    done,
+                    total,
+                    bytes_per_second: 0,
+                },
+                started: std::time::Instant::now(),
+                base: done,
+            },
+        );
+    }
+
+    pub fn progress_update(&self, id: &str, done: u64) {
+        if let Some(entry) = self.progress.lock().unwrap().get_mut(id) {
+            entry.info.done = done;
+            let elapsed = entry.started.elapsed().as_secs_f64();
+            if elapsed > 0.2 {
+                entry.info.bytes_per_second =
+                    (done.saturating_sub(entry.base) as f64 / elapsed) as u64;
+            }
+        }
+    }
+
+    pub fn progress_end(&self, id: &str) {
+        self.progress.lock().unwrap().remove(id);
+    }
+
+    fn transfers_in_progress(&self) -> Vec<TransferProgress> {
+        let mut list: Vec<TransferProgress> = self
+            .progress
+            .lock()
+            .unwrap()
+            .values()
+            .map(|entry| entry.info.clone())
+            .collect();
+        list.sort_by(|a, b| a.id.cmp(&b.id));
+        list
     }
 
     /// Adds a line to the recent-activity feed (newest first, at most 30 kept).

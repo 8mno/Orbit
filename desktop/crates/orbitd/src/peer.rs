@@ -115,6 +115,9 @@ where
         };
         if n == 0 {
             // Interrupted transfers keep their partial file so the sender can resume them.
+            for id in transfers.keys() {
+                state.progress_end(id);
+            }
             transfers.clear();
             return Ok(());
         }
@@ -269,6 +272,14 @@ where
                     match response {
                         Ok(transfer) => {
                             let resume_from = transfer.received();
+                            state.progress_start(
+                                transfer_id,
+                                &device_id,
+                                name,
+                                "receiving",
+                                resume_from,
+                                transfer.expected_size(),
+                            );
                             transfers.insert(transfer_id.to_string(), transfer);
                             send(
                                 stream,
@@ -301,10 +312,15 @@ where
                     let transfer_id = packet.body["transferId"].as_str().unwrap_or("");
                     let offset = packet.body["offset"].as_u64().unwrap_or(u64::MAX);
                     let result = match transfers.get_mut(transfer_id) {
-                        Some(transfer) => transfer.write_bytes(offset, &packet.payload).await,
+                        Some(transfer) => {
+                            let written = transfer.write_bytes(offset, &packet.payload).await;
+                            state.progress_update(transfer_id, transfer.received());
+                            written
+                        }
                         None => Err("unknown file transfer".to_string()),
                     };
                     if let Err(error) = result {
+                        state.progress_end(transfer_id);
                         if let Some(transfer) = transfers.remove(transfer_id) {
                             transfer.cancel().await;
                         }
@@ -324,6 +340,7 @@ where
                 "orbit.file.complete" if trusted => {
                     let transfer_id = packet.body["transferId"].as_str().unwrap_or("");
                     let claimed = packet.body["sha256"].as_str();
+                    state.progress_end(transfer_id);
                     let result = match transfers.remove(transfer_id) {
                         Some(transfer) => transfer.finish(claimed).await,
                         None => Err("unknown file transfer".to_string()),
@@ -373,6 +390,7 @@ where
                 }
                 "orbit.file.cancel" if trusted => {
                     let transfer_id = packet.body["transferId"].as_str().unwrap_or("");
+                    state.progress_end(transfer_id);
                     if let Some(transfer) = transfers.remove(transfer_id) {
                         transfer.cancel().await;
                     }

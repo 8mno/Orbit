@@ -77,6 +77,9 @@ data class RemoteDeviceStatus(
     val storageFreeBytes: Long?,
     val updatedAt: Long,
 )
+/** Live progress of the running transfer, shown as a bar on the Transfer screen. */
+data class TransferInfo(val name: String, val sending: Boolean, val done: Long, val total: Long, val bytesPerSecond: Long)
+
 private data class OutgoingFile(val transferId: String, val uri: Uri, val name: String, val size: Long, val fileKey: String)
 private data class ReceivingFile(
     val offer: IncomingFileOffer,
@@ -201,6 +204,20 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
     val incomingFileOffer: StateFlow<IncomingFileOffer?> = mutableIncomingFileOffer.asStateFlow()
     private val mutableTransferStatus = MutableStateFlow<String?>(null)
     val transferStatus: StateFlow<String?> = mutableTransferStatus.asStateFlow()
+    private val mutableTransferProgress = MutableStateFlow<TransferInfo?>(null)
+    val transferProgress: StateFlow<TransferInfo?> = mutableTransferProgress.asStateFlow()
+    private var statusText: String?
+        get() = mutableTransferStatus.value
+        set(value) {
+            mutableTransferStatus.value = value
+            mutableTransferProgress.value = null
+        }
+
+    private fun showProgress(verb: String, name: String, done: Long, total: Long, startedAt: Long) {
+        mutableTransferStatus.value = progressText(verb, name, done, total, startedAt)
+        val seconds = maxOf((System.currentTimeMillis() - startedAt) / 1000.0, 0.001)
+        mutableTransferProgress.value = TransferInfo(name, verb == "Sending", done, total, (done / seconds).toLong())
+    }
     private val mutableClipboardStatus = MutableStateFlow<String?>(null)
     val clipboardStatus: StateFlow<String?> = mutableClipboardStatus.asStateFlow()
     private val mutableRemoteDeviceStatus = MutableStateFlow<RemoteDeviceStatus?>(null)
@@ -289,6 +306,10 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
     fun acceptIncomingFileToDownloads() = post(Command.AcceptIncomingFile(null))
 
     /** Files offered by a paired desktop are saved without asking. */
+    var startOnBoot: Boolean
+        get() = prefs.getBoolean("startOnBoot", true)
+        set(value) = prefs.edit().putBoolean("startOnBoot", value).apply()
+
     var autoAcceptFiles: Boolean
         get() = prefs.getBoolean("autoAcceptFiles", true)
         set(value) = prefs.edit().putBoolean("autoAcceptFiles", value).apply()
@@ -511,7 +532,7 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
         return total
     }
 
-    private fun transferProgress(verb: String, name: String, done: Long, total: Long, startedAt: Long): String {
+    private fun progressText(verb: String, name: String, done: Long, total: Long, startedAt: Long): String {
         val seconds = maxOf((System.currentTimeMillis() - startedAt) / 1000.0, 0.001)
         val speed = done / seconds
         val remaining = if (speed > 0) ((total - done) / speed).toLong() else 0L
@@ -545,13 +566,13 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
             while (outgoingFile == null) {
                 val uri = sendQueue.removeFirstOrNull() ?: return
                 val more = if (sendQueue.isEmpty()) "" else " (${sendQueue.size} more waiting)"
-                mutableTransferStatus.value = "Preparing file…$more"
+                statusText = "Preparing file…$more"
                 // A file that cannot be read must not tear down the connection.
                 val outgoing = try {
                     prepareOutgoingFile(uri)
                 } catch (e: Exception) {
                     if (e is CancellationException) throw e
-                    mutableTransferStatus.value = "Cannot send file: ${describe(e)}"
+                    statusText = "Cannot send file: ${describe(e)}"
                     null
                 } ?: continue
                 outgoingFile = outgoing
@@ -560,7 +581,7 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
                     .put("name", outgoing.name)
                     .put("size", outgoing.size)
                     .put("fileKey", outgoing.fileKey)))
-                mutableTransferStatus.value = "Waiting for the desktop to accept ${outgoing.name}…$more"
+                statusText = "Waiting for the desktop to accept ${outgoing.name}…$more"
             }
         }
 
@@ -825,14 +846,14 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
                                             (active.received == active.offer.size || now - active.lastStatusAt >= STATUS_INTERVAL_MS)
                                         ) {
                                             active.lastStatusAt = now
-                                            mutableTransferStatus.value = transferProgress(
+                                            showProgress(
                                                 "Receiving", active.offer.name, active.received, active.offer.size, active.startedAt,
                                             )
                                         }
                                     } catch (e: Exception) {
                                         dropPartial(active)
                                         receivingFile = null
-                                        mutableTransferStatus.value =
+                                        statusText =
                                             "Could not receive ${active.offer.name}: ${e.message ?: "file write failed"}"
                                         send(Packet.create("orbit.file.reject", JSONObject()
                                             .put("transferId", transferId)
@@ -859,7 +880,7 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
                                         dropPartial(active)
                                     }
                                     receivingFile = null
-                                    mutableTransferStatus.value =
+                                    statusText =
                                         if (ok) "Saved ${active.offer.name} to Downloads/Orbit" else "Could not verify ${active.offer.name}; the partial file was removed"
                                     logActivity(
                                         if (ok) ActivityKind.FileReceived else ActivityKind.Failure,
@@ -883,7 +904,7 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
                                     if (resumeFrom < 0 || resumeFrom > outgoing.size) {
                                         send(Packet.create("orbit.file.cancel", JSONObject().put("transferId", outgoing.transferId)))
                                         outgoingFile = null
-                                        mutableTransferStatus.value = "The desktop asked for an invalid resume position"
+                                        statusText = "The desktop asked for an invalid resume position"
                                     } else scope.launch(Dispatchers.IO) {
                                         try {
                                             val digest = MessageDigest.getInstance("SHA-256")
@@ -909,8 +930,7 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
                                                     val now = System.currentTimeMillis()
                                                     if (outgoing.size > 0 && now - lastStatusAt >= STATUS_INTERVAL_MS) {
                                                         lastStatusAt = now
-                                                        mutableTransferStatus.value =
-                                                            transferProgress("Sending", outgoing.name, offset, outgoing.size, startedAt)
+                                                        showProgress("Sending", outgoing.name, offset, outgoing.size, startedAt)
                                                     }
                                                 }
                                                 if (offset != outgoing.size) throw IOException("Selected file changed during transfer")
@@ -918,7 +938,7 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
                                             session.send(Packet.create("orbit.file.complete", JSONObject()
                                                 .put("transferId", outgoing.transferId)
                                                 .put("sha256", digest.digest().joinToString("") { "%02x".format(it) })))
-                                            mutableTransferStatus.value = "Waiting for the desktop to verify ${outgoing.name}…"
+                                            statusText = "Waiting for the desktop to verify ${outgoing.name}…"
                                         } catch (e: Exception) {
                                             runCatching { session.send(Packet.create("orbit.file.cancel", JSONObject()
                                                 .put("transferId", outgoing.transferId))) }
@@ -938,7 +958,7 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
                                 if (outgoing != null && outgoing.transferId == transferId) {
                                     val failed = packet.type == "orbit.file.reject" || !packet.body.optBoolean("ok")
                                     val reason = packet.body.optString("reason").ifBlank { "unknown error" }
-                                    mutableTransferStatus.value =
+                                    statusText =
                                         if (failed) "The desktop could not receive ${outgoing.name}: $reason" else "Sent ${outgoing.name}"
                                     logActivity(
                                         if (failed) ActivityKind.Failure else ActivityKind.FileSent,
@@ -955,7 +975,7 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
                                 if (receivingFile?.offer?.transferId == transferId) {
                                     receivingFile?.let(::dropPartial)
                                     receivingFile = null
-                                    mutableTransferStatus.value = "The desktop cancelled the transfer"
+                                    statusText = "The desktop cancelled the transfer"
                                 }
                             }
                             "orbit.file.cancel" -> {
@@ -963,12 +983,12 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
                                 if (receivingFile?.offer?.transferId == transferId) {
                                     receivingFile?.let(::dropPartial)
                                     receivingFile = null
-                                    mutableTransferStatus.value = "The desktop cancelled the transfer"
+                                    statusText = "The desktop cancelled the transfer"
                                 }
                                 if (outgoingFile?.transferId == transferId) {
                                     outgoingFile = null
                                     startNextSend()
-                                    mutableTransferStatus.value = "The desktop cancelled the transfer"
+                                    statusText = "The desktop cancelled the transfer"
                                 }
                                 if (mutableIncomingFileOffer.value?.transferId == transferId) {
                                     mutableIncomingFileOffer.value = null
@@ -1036,14 +1056,14 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
                                     send(Packet.create("orbit.file.accept", JSONObject()
                                         .put("transferId", offer.transferId)
                                         .put("resumeFrom", target.received)))
-                                    mutableTransferStatus.value =
+                                    statusText =
                                         if (target.received > 0) "Resuming ${offer.name} from ${target.received / 1024} KB…" else "Receiving ${offer.name}…"
                                 } catch (e: Exception) {
                                     if (e is CancellationException) throw e
                                     send(Packet.create("orbit.file.reject", JSONObject()
                                         .put("transferId", offer.transferId)
                                         .put("reason", describe(e))))
-                                    mutableTransferStatus.value = "Cannot save ${offer.name}: ${describe(e)}"
+                                    statusText = "Cannot save ${offer.name}: ${describe(e)}"
                                     mutableIncomingFileOffer.value = null
                                 }
                             }
@@ -1056,7 +1076,7 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
                                     .put("transferId", offer.transferId)
                                     .put("reason", "Rejected by user")))
                                 mutableIncomingFileOffer.value = null
-                                mutableTransferStatus.value = "Rejected ${offer.name}"
+                                statusText = "Rejected ${offer.name}"
                             }
                         }
                         is Command.SendNotification -> if (mutableState.value is LinkState.Connected) {
@@ -1108,7 +1128,7 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
                             if (outgoingFile?.transferId == event.command.transferId) {
                                 outgoingFile = null
                                 startNextSend()
-                                mutableTransferStatus.value = event.command.message
+                                statusText = event.command.message
                             }
                         }
 
@@ -1125,7 +1145,7 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
             timer?.cancel()
             keepAliveJob?.cancel()
             if (outgoingFile != null || receivingFile != null) {
-                mutableTransferStatus.value = "File transfer interrupted"
+                statusText = "File transfer interrupted"
             }
             receivingFile?.let {
                 runCatching { it.output.close() }
