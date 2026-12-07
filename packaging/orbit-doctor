@@ -52,6 +52,7 @@ else:
 PY
 )"
 if [[ -z $mirror_missing ]]; then ok "Phone screen mirroring (GStreamer)"; else missing "Phone screen mirroring (GStreamer)" "$mirror_missing"; fi
+if command -v ffmpeg >/dev/null 2>&1; then ok "Showing this screen on the phone (ffmpeg)"; else missing "Showing this screen on the phone (ffmpeg)" "ffmpeg"; fi
 if command -v xclip >/dev/null 2>&1; then ok "Clipboard sync (xclip)"; else missing "Clipboard sync (xclip)" "xclip"; fi
 if command -v xdotool >/dev/null 2>&1; then ok "Remote input from the phone (xdotool)"; else missing "Remote input from the phone (xdotool)" "xdotool"; fi
 if command -v notify-send >/dev/null 2>&1; then ok "Desktop notifications (notify-send)"; else missing "Desktop notifications (notify-send)" "libnotify-bin"; fi

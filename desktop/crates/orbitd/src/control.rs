@@ -177,6 +177,9 @@ pub async fn handle_control(state: Arc<State>, mut stream: UnixStream) -> Result
                         if name == "screenForPhone" && value == "off" {
                             state.screen.stop();
                         }
+                        if name == "keepHistory" && value == "off" {
+                            state.clear_history();
+                        }
                         ok()
                     }
                     Err(message) => error(&message),

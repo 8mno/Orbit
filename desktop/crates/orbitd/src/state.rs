@@ -338,6 +338,11 @@ impl State {
         history.truncate(20);
     }
 
+    pub fn clear_history(&self) {
+        self.clipboard_history.lock().unwrap().clear();
+        self.notifications.lock().unwrap().clear();
+    }
+
     /// Remembers a forwarded phone notification (newest first, 30 kept).
     pub fn record_notification(&self, app: &str, title: &str, body: &str) {
         if !self.features.enabled("keepHistory") {

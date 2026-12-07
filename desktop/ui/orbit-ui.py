@@ -1533,6 +1533,7 @@ class OrbitWindow(Gtk.Window):
         phone_to_pc = card(10)
         page.pack_start(phone_to_pc, False, False, 0)
         phone_to_pc.pack_start(label("Phone controls this computer", "title"), False, False, 0)
+        phone_to_pc.pack_start(label("When this is on, your phone can move the mouse, type, and see this screen. It turns off by itself when the service restarts.", "muted", wrap=True), False, False, 0)
         self.remote_label = label("", "muted", wrap=True)
         phone_to_pc.pack_start(self.remote_label, False, False, 0)
         self.remote_button = push_button("Enable remote input", self.toggle_remote_input, "suggested-action")
@@ -1746,11 +1747,43 @@ class OrbitWindow(Gtk.Window):
         button.set_halign(Gtk.Align.START)
         body.pack_start(button, False, False, 0)
 
+    FEATURE_SWITCHES = [
+        ("clipboardFromPhone", "Clipboard from the phone", "Let the phone put text on this computer's clipboard."),
+        ("notificationsFromPhone", "Phone notifications", "Show the phone's notifications on this desktop."),
+        ("filesFromPhone", "Receive files from the phone", "Turn off to refuse every file the phone sends."),
+        ("textFromPhone", "Receive shared text and links", "Text and links shared from the phone's share sheet."),
+        ("screenForPhone", "Show this screen on the phone", "Lets the phone see and control this computer, and only while \"Phone controls this computer\" on the Remote Control page is on."),
+        ("keepHistory", "Keep history", "Remember recent clipboard items and phone notifications. Turning this off also clears them."),
+    ]
+
     def settings_features(self, body):
-        body.pack_start(label("File transfer, clipboard and notifications are always available for paired phones. Remote input is off until you turn it on.", "muted", wrap=True), False, False, 0)
+        body.pack_start(label("Turn off what you do not use. Paired phones then cannot use it at all.", "muted", wrap=True), False, False, 0)
+        self.feature_switches = {}
+        self.syncing_features = False
+        for name, title, helper in self.FEATURE_SWITCHES:
+            row, switch = toggle_row(title, helper, True, lambda active, n=name: self.set_feature(n, active))
+            self.feature_switches[name] = switch
+            body.pack_start(row, False, False, 0)
         button = push_button("Open Remote Control", lambda _b: self.navigate("remote"))
         button.set_halign(Gtk.Align.START)
         body.pack_start(button, False, False, 0)
+
+    def set_feature(self, name, active):
+        if self.syncing_features:
+            return
+        try:
+            request("feature {} {}".format(name, "on" if active else "off"))
+        except (OSError, RuntimeError, ValueError) as error:
+            self.show_error(str(error))
+
+    def sync_features(self, features):
+        self.syncing_features = True
+        try:
+            for name, switch in self.feature_switches.items():
+                if name in features and switch.get_active() != bool(features[name]):
+                    switch.set_active(bool(features[name]))
+        finally:
+            self.syncing_features = False
 
     def settings_notifications(self, body):
         body.pack_start(label("Phone notifications and transfer messages are shown as desktop notifications. Install libnotify-bin (notify-send) if they do not appear.", "muted", wrap=True), False, False, 0)
@@ -2064,9 +2097,14 @@ class OrbitWindow(Gtk.Window):
     def refresh(self):
         try:
             status = request("status")
+            self.sync_features(status.get("features") or {})
             self.remote_enabled = bool(status.get("remoteControlEnabled"))
             if self.remote_enabled:
-                self.remote_label.set_text("Remote input from your phone is ON (turns off when the service restarts).")
+                viewing = status.get("screenShare")
+                self.remote_label.set_text(
+                    "Remote input from your phone is ON (turns off when the service restarts)."
+                    + ("\nYour phone is viewing this screen right now." if viewing else "")
+                )
                 self.remote_button.set_label("Disable remote input")
             else:
                 self.remote_label.set_text("Remote input from your phone is off.")
