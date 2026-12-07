@@ -60,6 +60,16 @@ pub struct NotificationItem {
     pub at: u64,
 }
 
+/// The PC screen being shown on the phone.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScreenShareStatus {
+    pub device_id: String,
+    pub width: u32,
+    pub height: u32,
+    pub fps: u32,
+}
+
 /// State of the phone-screen mirroring session, if one was requested.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -125,6 +135,12 @@ pub struct StatusReply {
     pub notifications: Vec<NotificationItem>,
     #[serde(default)]
     pub mirror: Option<MirrorStatus>,
+    /// Set while the phone is looking at this computer's screen.
+    #[serde(default)]
+    pub screen_share: Option<ScreenShareStatus>,
+    /// Feature switches (name to on/off).
+    #[serde(default)]
+    pub features: std::collections::BTreeMap<String, bool>,
     /// File transfers in progress right now.
     #[serde(default)]
     pub transfers: Vec<TransferProgress>,

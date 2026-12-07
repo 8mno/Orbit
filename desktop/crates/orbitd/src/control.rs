@@ -168,6 +168,25 @@ pub async fn handle_control(state: Arc<State>, mut stream: UnixStream) -> Result
         } else {
             error("invalid remote command")
         }
+    } else if let Some(arguments) = command.strip_prefix("feature ") {
+        let mut parts = arguments.split_whitespace();
+        match (parts.next(), parts.next(), parts.next()) {
+            (Some(name), Some(value @ ("on" | "off")), None) => {
+                match state.features.set(name, value == "on") {
+                    Ok(()) => {
+                        if name == "screenForPhone" && value == "off" {
+                            state.screen.stop();
+                        }
+                        if name == "keepHistory" && value == "off" {
+                            state.clear_history();
+                        }
+                        ok()
+                    }
+                    Err(message) => error(&message),
+                }
+            }
+            _ => error("usage: feature <name> <on|off>"),
+        }
     } else if let Some(arguments) = command.strip_prefix("mirror-start ") {
         // `mirror-start <device id> <max size px> <fps> <kbps>`
         let parts: Vec<&str> = arguments.split_whitespace().collect();
@@ -264,6 +283,7 @@ pub fn execute(state: &State, command: &str) -> String {
         }
         (Some("remote-disable"), None, None) => {
             state.set_remote_control_enabled(false);
+            state.screen.stop();
             ok()
         }
         (Some("unpair"), Some(id), None) => match state.unpair(id) {

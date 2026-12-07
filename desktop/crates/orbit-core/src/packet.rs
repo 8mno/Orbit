@@ -11,9 +11,12 @@ pub const DATA_PACKET: &str = "orbit.file.data";
 /// Packet type carrying one chunk of the phone's H.264 screen stream as raw bytes.
 pub const MIRROR_FRAME: &str = "orbit.mirror.frame";
 
+/// Packet type carrying one chunk of this computer's H.264 screen stream to the phone.
+pub const SCREEN_FRAME: &str = "orbit.screen.frame";
+
 /// Whether packets of this type are followed by `body.size` raw bytes.
 pub fn has_payload(kind: &str) -> bool {
-    kind == DATA_PACKET || kind == MIRROR_FRAME
+    kind == DATA_PACKET || kind == MIRROR_FRAME || kind == SCREEN_FRAME
 }
 
 /// Largest raw payload accepted after a data packet header.

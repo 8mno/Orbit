@@ -3,11 +3,13 @@
 pub mod clipboard;
 pub mod control;
 pub mod device_info;
+pub mod features;
 pub mod mirror;
 pub mod notification;
 pub mod peer;
 pub mod photo;
 pub mod remote_input;
+pub mod screen;
 pub mod session;
 pub mod share;
 pub mod state;

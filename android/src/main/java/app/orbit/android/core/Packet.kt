@@ -10,10 +10,12 @@ const val MAX_PACKET_SIZE = 256 * 1024
 const val DATA_PACKET = "orbit.file.data"
 /** Packet type carrying one chunk of the screen-mirroring H.264 stream as raw bytes. */
 const val MIRROR_FRAME = "orbit.mirror.frame"
+/** Packet type carrying one chunk of the PC's screen stream to the phone. */
+const val SCREEN_FRAME = "orbit.screen.frame"
 const val MAX_PAYLOAD_SIZE = 1024 * 1024
 
 /** Whether packets of this type are followed by `body.size` raw bytes. */
-fun hasPayload(type: String): Boolean = type == DATA_PACKET || type == MIRROR_FRAME
+fun hasPayload(type: String): Boolean = type == DATA_PACKET || type == MIRROR_FRAME || type == SCREEN_FRAME
 
 class PacketException(message: String) : Exception(message)
 
