@@ -88,6 +88,13 @@ async fn run() -> Result<(), BoxError> {
     let socket_path = paths::control_socket_path();
     let _ = std::fs::remove_file(&socket_path);
     let control = UnixListener::bind(&socket_path)?;
+    let mirror_path = paths::mirror_socket_path();
+    let _ = std::fs::remove_file(&mirror_path);
+    let mirror_listener = UnixListener::bind(&mirror_path)?;
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&mirror_path, std::fs::Permissions::from_mode(0o600));
+    }
     let mut sigterm = signal(SignalKind::terminate())?;
 
     eprintln!(
@@ -125,6 +132,12 @@ async fn run() -> Result<(), BoxError> {
                     Err(e) => eprintln!("orbitd: control accept failed: {e}"),
                 }
             }
+            accepted = mirror_listener.accept() => {
+                if let Ok((stream, _)) = accepted {
+                    let state = state.clone();
+                    tokio::spawn(orbitd::mirror::serve_viewer(state, stream));
+                }
+            }
             _ = mdns_tick.tick() => mdns.refresh(&state),
             _ = tokio::signal::ctrl_c() => break,
             _ = sigterm.recv() => break,
@@ -132,6 +145,7 @@ async fn run() -> Result<(), BoxError> {
     }
 
     let _ = std::fs::remove_file(&socket_path);
+    let _ = std::fs::remove_file(&mirror_path);
     mdns.stop();
     Ok(())
 }

@@ -99,15 +99,23 @@ pub async fn handle_control(state: Arc<State>, mut stream: UnixStream) -> Result
         let action = parts.next().unwrap_or("");
         let remainder = parts.next().unwrap_or("");
         let body = match action {
-            "back" | "home" => Some(json!({ "action": action })),
+            "back" | "home" | "recents" => Some(json!({ "action": action })),
             "tap" => {
                 let mut coordinates = remainder.split_whitespace();
-                match (
-                    coordinates.next().and_then(|v| v.parse::<i32>().ok()),
-                    coordinates.next().and_then(|v| v.parse::<i32>().ok()),
-                    coordinates.next(),
-                ) {
-                    (Some(x), Some(y), None) => Some(json!({ "action": "tap", "x": x, "y": y })),
+                let x = coordinates.next().and_then(|v| v.parse::<i32>().ok());
+                let y = coordinates.next().and_then(|v| v.parse::<i32>().ok());
+                // An optional hold time in milliseconds turns the tap into a long press.
+                let hold = match coordinates.next() {
+                    Some(value) => value.parse::<u64>().ok().map(Some),
+                    None => Some(None),
+                };
+                match (x, y, hold, coordinates.next()) {
+                    (Some(x), Some(y), Some(None), None) => {
+                        Some(json!({ "action": "tap", "x": x, "y": y }))
+                    }
+                    (Some(x), Some(y), Some(Some(hold)), None) => {
+                        Some(json!({ "action": "tap", "x": x, "y": y, "duration": hold }))
+                    }
                     _ => None,
                 }
             }
@@ -159,6 +167,48 @@ pub async fn handle_control(state: Arc<State>, mut stream: UnixStream) -> Result
             }
         } else {
             error("invalid remote command")
+        }
+    } else if let Some(arguments) = command.strip_prefix("mirror-start ") {
+        // `mirror-start <device id> <max size px> <fps> <kbps>`
+        let parts: Vec<&str> = arguments.split_whitespace().collect();
+        let numbers: Option<Vec<u32>> = parts
+            .iter()
+            .skip(1)
+            .map(|value| value.parse::<u32>().ok())
+            .collect();
+        match (parts.first(), numbers.as_deref()) {
+            (Some(device_id), Some(&[max_size, fps, kbps]))
+                if (240..=2560).contains(&max_size)
+                    && (5..=60).contains(&fps)
+                    && (200..=12_000).contains(&kbps) =>
+            {
+                let packet = Packet::new(
+                    "orbit.mirror.start",
+                    json!({ "maxSize": max_size, "fps": fps, "bitrate": kbps * 1000 }),
+                );
+                match state.send_to_device(device_id, packet).await {
+                    Ok(()) => {
+                        state.mirror.begin(device_id);
+                        ok()
+                    }
+                    Err(message) => error(&message),
+                }
+            }
+            _ => error("usage: mirror-start <device id> <240-2560> <5-60> <200-12000>"),
+        }
+    } else if let Some(device_id) = command.strip_prefix("mirror-stop ") {
+        let _ = state
+            .send_to_device(device_id, Packet::new("orbit.mirror.stop", json!({})))
+            .await;
+        state.mirror.end();
+        ok()
+    } else if let Some(device_id) = command.strip_prefix("mirror-keyframe ") {
+        match state
+            .send_to_device(device_id, Packet::new("orbit.mirror.keyframe", json!({})))
+            .await
+        {
+            Ok(()) => ok(),
+            Err(message) => error(&message),
         }
     } else if let Some(arguments) = command.strip_prefix("notify ") {
         // Tab-separated so that the title may contain spaces.

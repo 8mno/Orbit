@@ -50,7 +50,7 @@ class PacketReader {
             scanned = 0
             if (line.isBlank()) continue
             val packet = Packet.parse(line)
-            if (packet.type == DATA_PACKET) {
+            if (hasPayload(packet.type)) {
                 val payloadSize = packet.body.optLong("size", 0)
                 if (payloadSize <= 0 || payloadSize > MAX_PAYLOAD_SIZE) {
                     throw PacketException("packet exceeds maximum size")

@@ -136,4 +136,18 @@ class PacketTest {
         reader.push("{\"id\":1,\"type\":\"orbit.file.data\",\"body\":{\"size\":99999999}}\n".toByteArray())
         assertThrows(PacketException::class.java) { reader.next() }
     }
+
+    @Test
+    fun mirrorFramesCarryARawPayload() {
+        val data = byteArrayOf(0, 0, 0, 1, 0x65, 9)
+        val encoded = Packet.frame(data, key = true, config = false, presentationUs = 42).encode()
+        val reader = PacketReader()
+        reader.push(encoded, encoded.size - 3)
+        assertNull(reader.next())
+        reader.push(encoded.copyOfRange(encoded.size - 3, encoded.size))
+        val packet = reader.next()!!
+        assertEquals(MIRROR_FRAME, packet.type)
+        assertTrue(packet.body.getBoolean("key"))
+        assertTrue(data.contentEquals(packet.payload))
+    }
 }
