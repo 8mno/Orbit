@@ -8,7 +8,12 @@ const val MAX_PACKET_SIZE = 256 * 1024
 
 /** Packet type whose JSON line is followed by `body.size` raw bytes (file data, no base64). */
 const val DATA_PACKET = "orbit.file.data"
+/** Packet type carrying one chunk of the screen-mirroring H.264 stream as raw bytes. */
+const val MIRROR_FRAME = "orbit.mirror.frame"
 const val MAX_PAYLOAD_SIZE = 1024 * 1024
+
+/** Whether packets of this type are followed by `body.size` raw bytes. */
+fun hasPayload(type: String): Boolean = type == DATA_PACKET || type == MIRROR_FRAME
 
 class PacketException(message: String) : Exception(message)
 
@@ -35,6 +40,15 @@ class Packet(val id: Long, val type: String, val body: JSONObject, val payload: 
                 bytes,
             )
         }
+
+        /** One piece of the mirrored screen: [config] holds codec setup, otherwise a frame. */
+        fun frame(data: ByteArray, key: Boolean, config: Boolean, presentationUs: Long): Packet =
+            Packet(
+                System.currentTimeMillis(),
+                MIRROR_FRAME,
+                JSONObject().put("size", data.size).put("key", key).put("config", config).put("pts", presentationUs),
+                data,
+            )
 
         fun parse(line: String): Packet {
             val json = try {

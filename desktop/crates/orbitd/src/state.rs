@@ -36,6 +36,7 @@ pub struct State {
     remote_control_enabled: AtomicBool,
     activity: Mutex<VecDeque<ActivityItem>>,
     progress: Mutex<HashMap<String, Progress>>,
+    pub mirror: crate::mirror::MirrorHub,
     clipboard_history: Mutex<VecDeque<ClipboardItem>>,
     notifications: Mutex<VecDeque<NotificationItem>>,
 }
@@ -61,6 +62,7 @@ impl State {
             activity: Mutex::new(VecDeque::new()),
             remote_control_enabled: AtomicBool::new(false),
             progress: Mutex::new(HashMap::new()),
+            mirror: crate::mirror::MirrorHub::default(),
             clipboard_history: Mutex::new(VecDeque::new()),
             notifications: Mutex::new(VecDeque::new()),
         }
@@ -300,6 +302,7 @@ impl State {
                 .cloned()
                 .collect(),
             notifications: self.notifications.lock().unwrap().iter().cloned().collect(),
+            mirror: self.mirror.status(),
             transfers: self.transfers_in_progress(),
         }
     }

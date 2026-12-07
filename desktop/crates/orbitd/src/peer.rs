@@ -217,6 +217,17 @@ where
                     };
                     send(stream, &response).await?;
                 }
+                "orbit.mirror.state" if trusted => {
+                    state.mirror.set_state(&device_id, &packet.body);
+                }
+                "orbit.mirror.frame" if trusted => {
+                    let action = state
+                        .mirror
+                        .frame(&device_id, &packet.body, &packet.payload);
+                    if action == crate::mirror::FrameAction::RequestKeyframe {
+                        send(stream, &Packet::new("orbit.mirror.keyframe", json!({}))).await?;
+                    }
+                }
                 "orbit.device.photo" if trusted => {
                     if let Err(error) = crate::photo::save_peer(&device_id, &packet.body) {
                         eprintln!("orbitd: ignored photo from {device_id}: {error}");
@@ -453,6 +464,7 @@ impl Drop for ConnectionGuard {
             .unregister_connection(&self.device_id, &self.sender)
         {
             self.state.cancel_transfers_for_device(&self.device_id);
+            self.state.mirror.device_gone(&self.device_id);
             if self.state.is_trusted_device(&self.device_id) {
                 self.state.log_activity(
                     "connection",

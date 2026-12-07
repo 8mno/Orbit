@@ -27,3 +27,13 @@ pub fn control_socket_path() -> PathBuf {
     }
     config_dir().join("orbit.sock")
 }
+
+/// Unix socket on which the window reads the phone's raw H.264 stream while mirroring.
+pub fn mirror_socket_path() -> PathBuf {
+    if let Some(runtime) = env::var_os("XDG_RUNTIME_DIR") {
+        if !runtime.is_empty() {
+            return PathBuf::from(runtime).join("orbit-mirror.sock");
+        }
+    }
+    config_dir().join("orbit-mirror.sock")
+}

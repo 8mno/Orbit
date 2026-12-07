@@ -3,6 +3,7 @@
 pub mod clipboard;
 pub mod control;
 pub mod device_info;
+pub mod mirror;
 pub mod notification;
 pub mod peer;
 pub mod photo;

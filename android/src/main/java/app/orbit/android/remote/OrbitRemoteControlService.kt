@@ -28,6 +28,7 @@ class OrbitRemoteControlService : AccessibilityService() {
         return when (body.optString("action")) {
             "back" -> if (performGlobalAction(GLOBAL_ACTION_BACK)) null else "Back action failed"
             "home" -> if (performGlobalAction(GLOBAL_ACTION_HOME)) null else "Home action failed"
+            "recents" -> if (performGlobalAction(GLOBAL_ACTION_RECENTS)) null else "Recents action failed"
             "tap" -> {
                 val x = body.optInt("x", -1)
                 val y = body.optInt("y", -1)
@@ -35,7 +36,8 @@ class OrbitRemoteControlService : AccessibilityService() {
                 val metrics = resources.displayMetrics
                 val endX = if (x < metrics.widthPixels - 1) x + 1f else x - 1f
                 val endY = if (y < metrics.heightPixels - 1) y + 1f else y - 1f
-                if (dispatchGesture(gesture(x.toFloat(), y.toFloat(), endX, endY, 80), null, null)) null
+                val hold = body.optLong("duration", 80).coerceIn(40, 1500)
+                if (dispatchGesture(gesture(x.toFloat(), y.toFloat(), endX, endY, hold), null, null)) null
                 else "Tap gesture could not be dispatched"
             }
             "swipe" -> {

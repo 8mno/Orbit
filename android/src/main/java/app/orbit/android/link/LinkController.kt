@@ -77,6 +77,9 @@ data class RemoteDeviceStatus(
     val storageFreeBytes: Long?,
     val updatedAt: Long,
 )
+/** A screen-sharing request from the desktop that is waiting for the user's permission. */
+typealias MirrorRequest = app.orbit.android.mirror.MirrorParams
+
 /** Live progress of the running transfer, shown as a bar on the Transfer screen. */
 data class TransferInfo(val name: String, val sending: Boolean, val done: Long, val total: Long, val bytesPerSecond: Long)
 
@@ -240,6 +243,68 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
         prefs.edit().putString("deviceName", clean).apply()
         post(Command.SendStatus)
         return true
+    }
+
+    private val mutableMirrorRequest = MutableStateFlow<MirrorRequest?>(null)
+    /** Set while the desktop wants to show this phone's screen and the user has not decided yet. */
+    val mirrorRequest: StateFlow<MirrorRequest?> = mutableMirrorRequest.asStateFlow()
+    private val mutableMirrorStatus = MutableStateFlow("")
+    val mirrorStatus: StateFlow<String> = mutableMirrorStatus.asStateFlow()
+    @Volatile private var mirrorSender: ((Packet) -> Unit)? = null
+
+    /** Blocking socket write for the screen encoder; fails when the desktop is not connected. */
+    fun sendMirrorPacket(packet: Packet) {
+        val sender = mirrorSender ?: throw IOException("Not connected")
+        sender(packet)
+    }
+
+    /** Called by the permission dialog result: starts the capture or tells the desktop it was declined. */
+    fun mirrorConsent(resultCode: Int, data: Intent?) {
+        val params = mutableMirrorRequest.value ?: return
+        mutableMirrorRequest.value = null
+        app.orbit.android.mirror.MirrorService.cancelRequestNotification(appContext)
+        if (resultCode == android.app.Activity.RESULT_OK && data != null) {
+            mutableMirrorStatus.value = "Starting screen sharing…"
+            app.orbit.android.mirror.MirrorService.start(appContext, resultCode, data, params)
+        } else {
+            reportMirror("denied", message = "Screen sharing was declined on the phone")
+        }
+    }
+
+    /** The user declined from the Orbit screen without opening the system dialog. */
+    fun declineMirror() = mirrorConsent(android.app.Activity.RESULT_CANCELED, null)
+
+    /** Ends sharing from the phone side (notification button or Stop) and tells the desktop. */
+    fun stopMirrorFromPhone() {
+        app.orbit.android.mirror.MirrorService.stop(appContext)
+        reportMirror("stopped", message = "Screen sharing was stopped on the phone")
+    }
+
+    private fun stopMirror() {
+        mutableMirrorRequest.value = null
+        mutableMirrorStatus.value = ""
+        app.orbit.android.mirror.MirrorService.stop(appContext)
+    }
+
+    fun reportMirror(state: String, width: Int = 0, height: Int = 0, screenWidth: Int = 0, screenHeight: Int = 0, message: String = "") {
+        mutableMirrorStatus.value = when (state) {
+            "started" -> "Sharing your screen with the PC"
+            "denied" -> "Screen sharing was declined"
+            "error" -> message.ifEmpty { "Screen sharing failed" }
+            else -> ""
+        }
+        val sender = mirrorSender ?: return
+        scope.launch(Dispatchers.IO) {
+            runCatching {
+                sender(Packet.create("orbit.mirror.state", JSONObject()
+                    .put("state", state)
+                    .put("width", width)
+                    .put("height", height)
+                    .put("screenWidth", screenWidth)
+                    .put("screenHeight", screenHeight)
+                    .put("message", message)))
+            }
+        }
     }
 
     /** Separate from the UI's list of nearby desktops, which runs while the screen is open. */
@@ -584,6 +649,7 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
             if (trust.isTrusted(peer.fingerprint)) LinkState.Connected(peer, null) else LinkState.NeedsPairing(peer)
 
         suspend fun send(packet: Packet) = withContext(Dispatchers.IO) { session.send(packet) }
+        mirrorSender = { packet -> session.send(packet) }
 
         /** Offers the next queued file; files that cannot be read are skipped so the rest still go out. */
         suspend fun startNextSend() {
@@ -754,6 +820,19 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
                                     .put("ok", ok)
                                     .put("reason", error ?: "")))
                             }
+                            "orbit.mirror.start" -> {
+                                if (mutableState.value is LinkState.Connected) {
+                                    mutableMirrorRequest.value = app.orbit.android.mirror.MirrorParams(
+                                        maxSize = packet.body.optInt("maxSize", 1280).coerceIn(240, 2560),
+                                        fps = packet.body.optInt("fps", 30).coerceIn(5, 60),
+                                        bitrate = packet.body.optInt("bitrate", 4_000_000).coerceIn(200_000, 12_000_000),
+                                    )
+                                    mutableMirrorStatus.value = "Your PC wants to show this screen"
+                                    app.orbit.android.mirror.MirrorService.showRequestNotification(appContext)
+                                }
+                            }
+                            "orbit.mirror.stop" -> stopMirror()
+                            "orbit.mirror.keyframe" -> app.orbit.android.mirror.MirrorService.requestKeyFrame()
                             "orbit.remote.result" -> {
                                 mutableRemoteControlStatus.value = if (packet.body.optBoolean("ok")) {
                                     "Desktop remote action completed"
@@ -1166,6 +1245,8 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
         } catch (e: IOException) {
             fail("Connection error: ${describe(e)}")
         } finally {
+            mirrorSender = null
+            stopMirror()
             timer?.cancel()
             keepAliveJob?.cancel()
             if (outgoingFile != null || receivingFile != null) {

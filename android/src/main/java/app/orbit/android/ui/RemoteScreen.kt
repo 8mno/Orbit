@@ -115,9 +115,24 @@ fun RemoteScreen(controller: LinkController, state: LinkState, setup: SetupStatu
     OrbitCard {
         SectionTitle("Let your PC control this phone")
         StatusPill(if (setup.remoteControlEnabled) PillKind.Online else PillKind.Offline, if (setup.remoteControlEnabled) "Allowed" else "Off")
-        Muted("Turn on Orbit under Accessibility so your paired PC can tap, swipe and type on this phone. Screen mirroring on the PC is coming in a later update.")
+        Muted("Turn on Orbit under Accessibility so your paired PC can tap, swipe and type on this phone. To see the screen, start mirroring from the Remote Control page on your PC; Android asks for your permission every time.")
         SecondaryButton("Open Accessibility settings", {
             context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
         })
+    }
+
+    val mirrorStatus by controller.mirrorStatus.collectAsState()
+    val mirrorRequest by controller.mirrorRequest.collectAsState()
+    if (mirrorStatus.isNotEmpty() || mirrorRequest != null) {
+        OrbitCard {
+            SectionTitle("Screen sharing")
+            Text(mirrorStatus, color = OrbitColors.AccentLight)
+            if (mirrorRequest != null) {
+                Muted("Android shows a permission dialog. Nothing is shared until you allow it.")
+                SecondaryButton("Decline", { controller.declineMirror() })
+            } else {
+                SecondaryButton("Stop sharing", { controller.stopMirrorFromPhone() })
+            }
+        }
     }
 }

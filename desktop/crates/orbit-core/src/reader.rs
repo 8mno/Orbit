@@ -1,4 +1,4 @@
-use crate::packet::{Error, Packet, DATA_PACKET, MAX_PAYLOAD_SIZE};
+use crate::packet::{has_payload, Error, Packet, MAX_PAYLOAD_SIZE};
 
 pub const MAX_PACKET_SIZE: usize = 256 * 1024;
 
@@ -57,7 +57,7 @@ impl PacketReader {
                 continue;
             }
             let packet: Packet = serde_json::from_slice(line)?;
-            if packet.kind == DATA_PACKET {
+            if has_payload(&packet.kind) {
                 let size = packet.body["size"].as_u64().unwrap_or(0) as usize;
                 if size == 0 || size > MAX_PAYLOAD_SIZE {
                     return Err(Error::TooLarge);
@@ -67,5 +67,26 @@ impl PacketReader {
             }
             return Ok(Some(packet));
         }
+    }
+}
+
+#[cfg(test)]
+mod mirror_tests {
+    use super::*;
+    use crate::packet::MIRROR_FRAME;
+
+    #[test]
+    fn mirror_frames_carry_a_raw_payload() {
+        let mut packet = Packet::new(MIRROR_FRAME, serde_json::json!({ "size": 4, "key": true }));
+        packet.payload = vec![0, 0, 0, 1];
+        let mut reader = PacketReader::new();
+        let bytes = packet.encode().unwrap();
+        // Deliver in two reads, split inside the payload.
+        reader.push(&bytes[..bytes.len() - 2]);
+        assert!(reader.next_packet().unwrap().is_none());
+        reader.push(&bytes[bytes.len() - 2..]);
+        let read = reader.next_packet().unwrap().unwrap();
+        assert_eq!(read.kind, MIRROR_FRAME);
+        assert_eq!(read.payload, vec![0, 0, 0, 1]);
     }
 }

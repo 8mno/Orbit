@@ -60,6 +60,25 @@ pub struct NotificationItem {
     pub at: u64,
 }
 
+/// State of the phone-screen mirroring session, if one was requested.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MirrorStatus {
+    pub device_id: String,
+    /// `requested`, `started`, `denied`, `stopped` or `error`.
+    pub state: String,
+    /// Size of the video, in pixels.
+    pub width: u32,
+    pub height: u32,
+    /// Size of the phone's real screen, used to map clicks to touches.
+    pub screen_width: u32,
+    pub screen_height: u32,
+    pub fps: u32,
+    pub kbps: u32,
+    #[serde(default)]
+    pub message: String,
+}
+
 /// A file transfer that is currently running, in either direction.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -104,6 +123,8 @@ pub struct StatusReply {
     /// Newest first, at most 30.
     #[serde(default)]
     pub notifications: Vec<NotificationItem>,
+    #[serde(default)]
+    pub mirror: Option<MirrorStatus>,
     /// File transfers in progress right now.
     #[serde(default)]
     pub transfers: Vec<TransferProgress>,
