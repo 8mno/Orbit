@@ -36,12 +36,41 @@ fn parse_port() -> Result<u16, BoxError> {
     Ok(port)
 }
 
+/// The name chosen in the window (`device-name` in the config folder), else the hostname.
 fn device_name() -> String {
-    std::fs::read_to_string("/etc/hostname")
-        .ok()
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
+    let custom = std::fs::read_to_string(paths::config_dir().join("device-name")).ok();
+    let hostname = std::fs::read_to_string("/etc/hostname").ok();
+    pick_name(custom.as_deref(), hostname.as_deref())
+}
+
+fn pick_name(custom: Option<&str>, hostname: Option<&str>) -> String {
+    let clean = |value: Option<&str>| {
+        value
+            .map(|text| {
+                text.trim()
+                    .chars()
+                    .filter(|c| !c.is_control())
+                    .collect::<String>()
+            })
+            .map(|text| text.chars().take(64).collect::<String>())
+            .filter(|text| !text.is_empty())
+    };
+    clean(custom)
+        .or_else(|| clean(hostname))
         .unwrap_or_else(|| "linux".to_string())
+}
+
+#[cfg(test)]
+mod name_tests {
+    use super::pick_name;
+
+    #[test]
+    fn custom_name_wins_and_is_cleaned() {
+        assert_eq!(pick_name(Some("  My PC\n"), Some("host")), "My PC");
+        assert_eq!(pick_name(Some("   "), Some("host\n")), "host");
+        assert_eq!(pick_name(None, None), "linux");
+        assert_eq!(pick_name(Some(&"x".repeat(100)), None).len(), 64);
+    }
 }
 
 async fn run() -> Result<(), BoxError> {
