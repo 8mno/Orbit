@@ -52,6 +52,11 @@ class MirrorService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
+        if (projection == null) {
+            controller.reportMirror("error", message = "Could not start screen capture")
+            stopSelf()
+            return START_NOT_STICKY
+        }
         current = this
         streamer = MirrorStreamer(this, projection, params, controller::sendMirrorPacket) { state, width, height, screenWidth, screenHeight, message ->
             controller.reportMirror(state, width, height, screenWidth, screenHeight, message)

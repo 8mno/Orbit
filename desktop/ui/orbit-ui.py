@@ -6,6 +6,7 @@ import json
 import math
 import os
 import platform
+import queue
 import re
 import shutil
 import socket
@@ -770,6 +771,317 @@ class Tray:
         menu.popup(None, None, Gtk.StatusIcon.position_menu, icon, button, time)
 
 
+def mirror_socket_path():
+    runtime = os.environ.get("XDG_RUNTIME_DIR")
+    if runtime:
+        return Path(runtime) / "orbit-mirror.sock"
+    config = os.environ.get("ORBIT_CONFIG_DIR")
+    if config:
+        return Path(config) / "orbit-mirror.sock"
+    return config_dir() / "orbit-mirror.sock"
+
+
+MIRROR_PACKAGES = {
+    "appsrc": "gstreamer1.0-plugins-base",
+    "videoconvert": "gstreamer1.0-plugins-base",
+    "h264parse": "gstreamer1.0-plugins-bad",
+    "avdec_h264": "gstreamer1.0-libav",
+    "gtksink": "gstreamer1.0-gtk3",
+}
+MIRROR_BASE_PACKAGES = "gir1.2-gst-plugins-base-1.0 gstreamer1.0-plugins-good"
+
+# Name, longest side in pixels, frames per second, kilobits per second.
+MIRROR_PRESETS = [
+    ("Smooth (light on this PC)", 960, 30, 2500),
+    ("Balanced", 1280, 30, 4000),
+    ("Sharp", 1600, 24, 6000),
+]
+
+
+def load_gstreamer():
+    """Returns (Gst, "") when the video decoder is usable, otherwise (None, apt packages to install)."""
+    try:
+        gi.require_version("Gst", "1.0")
+        from gi.repository import Gst
+        Gst.init(None)
+    except (ValueError, ImportError):
+        return None, MIRROR_BASE_PACKAGES + " " + " ".join(sorted(set(MIRROR_PACKAGES.values())))
+    missing = sorted({package for element, package in MIRROR_PACKAGES.items() if Gst.ElementFactory.find(element) is None})
+    if missing:
+        return None, " ".join(missing)
+    return Gst, ""
+
+
+class MirrorWindow(Gtk.Window):
+    """Shows the phone's screen and turns mouse input into taps and swipes."""
+
+    def __init__(self, gst, device_id, device_name, on_closed):
+        super().__init__(title="{} · Orbit".format(device_name))
+        self.gst = gst
+        self.device_id = device_id
+        self.on_closed = on_closed
+        self.video_size = (0, 0)
+        self.screen_size = (0, 0)
+        self.press = None
+        self.closed = False
+        self.inputs = queue.Queue(maxsize=64)
+        self.set_default_size(420, 820)
+
+        layout = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        layout.set_border_width(8)
+        self.add(layout)
+
+        bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        for text, command in (("Back", "back"), ("Home", "home"), ("Recents", "recents")):
+            bar.pack_start(push_button(text, lambda _b, c=command: self.send_input("remote {} {}".format(self.device_id, c))), False, False, 0)
+        bar.pack_end(push_button("Stop", lambda _b: self.close(), "suggested-action"), False, False, 0)
+        layout.pack_start(bar, False, False, 0)
+
+        typing = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        self.text_entry = Gtk.Entry()
+        self.text_entry.set_placeholder_text("Text for the selected field on the phone")
+        self.text_entry.set_max_length(500)
+        self.text_entry.connect("activate", self.send_text)
+        typing.pack_start(self.text_entry, True, True, 0)
+        typing.pack_start(push_button("Set text", self.send_text), False, False, 0)
+        layout.pack_start(typing, False, False, 0)
+
+        self.stack = Gtk.Stack()
+        self.message = label("Waiting for the phone. Tap Allow on the phone when Android asks.", "muted", wrap=True, xalign=0.5)
+        self.stack.add_named(self.message, "message")
+        self.pipeline = self.build_pipeline()
+        self.stack.add_named(self.video_box, "video")
+        layout.pack_start(self.stack, True, True, 0)
+
+        self.stats = label("", "muted")
+        layout.pack_start(self.stats, False, False, 0)
+        layout.pack_start(label("Click = tap · drag = swipe · hold = long press · wheel = scroll · right-click = Back", "muted", wrap=True), False, False, 0)
+
+        self.connect("delete-event", self.on_delete)
+        threading.Thread(target=self.input_loop, daemon=True).start()
+        threading.Thread(target=self.stream_loop, daemon=True).start()
+        self.timer = GLib.timeout_add_seconds(1, self.poll_status)
+        self.show_all()
+        self.stack.set_visible_child_name("message")
+        self.pipeline.set_state(self.gst.State.PLAYING)
+
+    # ----- video -----
+
+    def build_pipeline(self):
+        Gst = self.gst
+        description = (
+            "appsrc name=src is-live=true format=time block=false max-bytes=1500000 "
+            "caps=video/x-h264,stream-format=byte-stream "
+            "! h264parse ! avdec_h264 max-threads=2 ! videoconvert ! gtksink name=sink sync=false"
+        )
+        try:
+            pipeline = Gst.parse_launch(description.replace("block=false", "block=false leaky-type=downstream"))
+        except GLib.Error:
+            pipeline = Gst.parse_launch(description)
+        self.source = pipeline.get_by_name("src")
+        self.sink = pipeline.get_by_name("sink")
+        widget = self.sink.get_property("widget")
+        self.video_box = Gtk.EventBox()
+        self.video_box.set_above_child(True)
+        self.video_box.add_events(
+            Gdk.EventMask.BUTTON_PRESS_MASK | Gdk.EventMask.BUTTON_RELEASE_MASK | Gdk.EventMask.SCROLL_MASK
+        )
+        self.video_box.connect("button-press-event", self.on_press)
+        self.video_box.connect("button-release-event", self.on_release)
+        self.video_box.connect("scroll-event", self.on_scroll)
+        self.video_box.add(widget)
+        bus = pipeline.get_bus()
+        bus.add_signal_watch()
+        bus.connect("message::error", self.on_pipeline_error)
+        return pipeline
+
+    def on_pipeline_error(self, _bus, message):
+        error, _debug = message.parse_error()
+        self.show_message("The video decoder stopped: {}".format(error.message))
+
+    def stream_loop(self):
+        """Feeds the daemon's raw H.264 stream into the decoder."""
+        Gst = self.gst
+        try:
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
+                connection.connect(str(mirror_socket_path()))
+                while not self.closed:
+                    chunk = connection.recv(65536)
+                    if not chunk:
+                        break
+                    self.source.emit("push-buffer", Gst.Buffer.new_wrapped(chunk))
+        except OSError as error:
+            GLib.idle_add(self.show_message, "Could not reach the Orbit service: {}".format(error))
+            return
+        if not self.closed:
+            GLib.idle_add(self.show_message, "Screen sharing ended.")
+
+    # ----- state -----
+
+    def show_message(self, text):
+        self.message.set_text(text)
+        self.stack.set_visible_child_name("message")
+        return False
+
+    def poll_status(self):
+        if self.closed:
+            return False
+
+        def worker():
+            try:
+                mirror = request("status").get("mirror")
+            except (OSError, RuntimeError, ValueError):
+                return
+            GLib.idle_add(self.apply_status, mirror)
+
+        threading.Thread(target=worker, daemon=True).start()
+        return True
+
+    def apply_status(self, mirror):
+        if self.closed:
+            return False
+        if not mirror:
+            self.show_message("Screen sharing ended.")
+            return False
+        state = mirror.get("state")
+        if state == "started":
+            size = (mirror.get("width", 0), mirror.get("height", 0))
+            if size != self.video_size and size[0] and size[1]:
+                self.video_size = size
+                self.fit_window(size)
+            self.screen_size = (mirror.get("screenWidth", 0), mirror.get("screenHeight", 0))
+            self.stack.set_visible_child_name("video")
+            self.stats.set_text("{}×{} · {} fps · {:.1f} Mbps".format(
+                size[0], size[1], mirror.get("fps", 0), mirror.get("kbps", 0) / 1000.0))
+        elif state == "requested":
+            self.show_message("Waiting for the phone. Tap Allow on the phone when Android asks.")
+        elif state == "denied":
+            self.show_message(mirror.get("message") or "Screen sharing was declined on the phone.")
+        else:
+            self.show_message(mirror.get("message") or "Screen sharing stopped.")
+        return False
+
+    def fit_window(self, size):
+        screen = Gdk.Screen.get_default()
+        available = max(300, screen.get_height() - 180)
+        height = min(available, 900)
+        width = max(240, int(height * size[0] / size[1]))
+        self.resize(width + 16, height + 150)
+
+    # ----- input -----
+
+    def video_rect(self):
+        """Where the picture sits inside the widget (it is centred and keeps its aspect ratio)."""
+        allocation = self.video_box.get_allocation()
+        vw, vh = self.video_size
+        if not vw or not vh or allocation.width <= 0 or allocation.height <= 0:
+            return None
+        scale = min(allocation.width / vw, allocation.height / vh)
+        width, height = vw * scale, vh * scale
+        return ((allocation.width - width) / 2, (allocation.height - height) / 2, width, height)
+
+    def to_phone(self, x, y):
+        rect = self.video_rect()
+        sw, sh = self.screen_size
+        if rect is None or not sw or not sh:
+            return None
+        left, top, width, height = rect
+        fx, fy = (x - left) / width, (y - top) / height
+        if not (0 <= fx <= 1 and 0 <= fy <= 1):
+            return None
+        return min(sw - 1, int(fx * sw)), min(sh - 1, int(fy * sh))
+
+    def on_press(self, _widget, event):
+        if event.button == 3:
+            self.send_input("remote {} back".format(self.device_id))
+        elif event.button == 1:
+            self.press = (event.x, event.y, event.time)
+        return True
+
+    def on_release(self, _widget, event):
+        if event.button != 1 or self.press is None:
+            return True
+        x0, y0, t0 = self.press
+        self.press = None
+        start = self.to_phone(x0, y0)
+        end = self.to_phone(event.x, event.y)
+        if start is None or end is None:
+            return True
+        held = max(0, event.time - t0)
+        if math.hypot(event.x - x0, event.y - y0) < 8:
+            if held > 450:
+                self.send_input("remote {} tap {} {} {}".format(self.device_id, start[0], start[1], min(held, 1500)))
+            else:
+                self.send_input("remote {} tap {} {}".format(self.device_id, start[0], start[1]))
+        else:
+            self.send_input("remote {} swipe {} {} {} {} {}".format(
+                self.device_id, start[0], start[1], end[0], end[1], max(100, min(held, 1500))))
+        return True
+
+    def on_scroll(self, _widget, event):
+        point = self.to_phone(event.x, event.y)
+        if point is None:
+            return True
+        sw, sh = self.screen_size
+        step = int(sh * 0.2)
+        if event.direction == Gdk.ScrollDirection.UP:
+            start, end = max(0, point[1] - step), min(sh - 1, point[1] + step)
+        elif event.direction == Gdk.ScrollDirection.DOWN:
+            start, end = min(sh - 1, point[1] + step), max(0, point[1] - step)
+        else:
+            return True
+        self.send_input("remote {} swipe {} {} {} {} 250".format(self.device_id, point[0], start, point[0], end))
+        return True
+
+    def send_text(self, _widget):
+        text = self.text_entry.get_text().strip()
+        if text:
+            self.send_input("remote {} text {}".format(self.device_id, text))
+            self.text_entry.set_text("")
+
+    def send_input(self, command):
+        if not self.inputs.full():
+            self.inputs.put(command)
+
+    def input_loop(self):
+        while True:
+            command = self.inputs.get()
+            if command is None:
+                return
+            try:
+                request(command, 3.0)
+            except (OSError, RuntimeError, ValueError):
+                pass
+
+    # ----- closing -----
+
+    def on_delete(self, _window, _event):
+        self.shutdown()
+        return False
+
+    def shutdown(self):
+        if self.closed:
+            return
+        self.closed = True
+        try:
+            self.inputs.put_nowait(None)
+        except queue.Full:
+            pass
+        try:
+            self.pipeline.set_state(self.gst.State.NULL)
+        except Exception:
+            pass
+
+        def worker():
+            try:
+                request("mirror-stop " + self.device_id)
+            except (OSError, RuntimeError, ValueError):
+                pass
+
+        threading.Thread(target=worker, daemon=True).start()
+        self.on_closed()
+
+
 class OrbitWindow(Gtk.Window):
     def __init__(self):
         super().__init__(title="Orbit")
@@ -1230,7 +1542,20 @@ class OrbitWindow(Gtk.Window):
         pc_to_phone = card(10)
         page.pack_start(pc_to_phone, False, False, 0)
         pc_to_phone.pack_start(label("This computer controls your phone", "title"), False, False, 0)
-        pc_to_phone.pack_start(empty_state("input-mouse-symbolic", "Seeing and controlling your phone from this window is coming in a later update. Turn on Orbit in your phone's Accessibility settings to be ready."), False, False, 0)
+        pc_to_phone.pack_start(label("See your phone's screen here and control it with the mouse. Android asks for permission on the phone every time. To tap and swipe, turn on Orbit in the phone's Accessibility settings.", "muted", wrap=True), False, False, 0)
+        quality_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        quality_row.pack_start(label("Quality"), False, False, 0)
+        self.mirror_quality = Gtk.ComboBoxText()
+        for name, _size, _fps, _kbps in MIRROR_PRESETS:
+            self.mirror_quality.append_text(name)
+        self.mirror_quality.set_active(0)
+        quality_row.pack_start(self.mirror_quality, False, False, 0)
+        pc_to_phone.pack_start(quality_row, False, False, 0)
+        self.mirror_button = push_button("Show phone screen", lambda _b: self.require_target(self.start_mirroring), "suggested-action", "video-display-symbolic")
+        self.mirror_button.set_halign(Gtk.Align.START)
+        pc_to_phone.pack_start(self.mirror_button, False, False, 0)
+        self.mirror_note = label("", "muted", wrap=True)
+        pc_to_phone.pack_start(self.mirror_note, False, False, 0)
 
     def build_battery(self):
         page = self.new_page("battery", "Battery & Status")
@@ -2058,6 +2383,29 @@ class OrbitWindow(Gtk.Window):
                 GLib.idle_add(self.set_notice, "Failed: {}".format(error))
 
         threading.Thread(target=worker, daemon=True).start()
+
+    def start_mirroring(self, device_id, name):
+        if getattr(self, "mirror_window", None) is not None:
+            self.mirror_window.present()
+            return
+        gst, missing = load_gstreamer()
+        if gst is None:
+            self.mirror_note.set_text("Screen mirroring needs a few more packages. Run: sudo apt install " + missing)
+            self.missing_command = "sudo apt install " + missing
+            return
+        self.mirror_note.set_text("")
+        _label, max_size, fps, kbps = MIRROR_PRESETS[max(0, self.mirror_quality.get_active())]
+        try:
+            request("mirror-start {} {} {} {}".format(device_id, max_size, fps, kbps))
+        except (OSError, RuntimeError, ValueError) as error:
+            self.mirror_note.set_text("Could not ask the phone: {}".format(error))
+            return
+        self.mirror_window = MirrorWindow(gst, device_id, name, self.mirror_closed)
+        self.mirror_button.set_sensitive(False)
+
+    def mirror_closed(self):
+        self.mirror_window = None
+        self.mirror_button.set_sensitive(True)
 
     def toggle_remote_input(self, _button):
         self.run_action("remote-disable" if self.remote_enabled else "remote-enable")

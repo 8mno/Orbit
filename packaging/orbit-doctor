@@ -37,6 +37,21 @@ else
   missing "Orbit window (Python GTK 3)" "python3 python3-gi gir1.2-gtk-3.0" yes
 fi
 
+mirror_missing="$(python3 - <<'PY' 2>/dev/null
+import gi
+packages = {"appsrc": "gstreamer1.0-plugins-base", "videoconvert": "gstreamer1.0-plugins-base",
+            "h264parse": "gstreamer1.0-plugins-bad", "avdec_h264": "gstreamer1.0-libav", "gtksink": "gstreamer1.0-gtk3"}
+try:
+    gi.require_version("Gst", "1.0")
+    from gi.repository import Gst
+    Gst.init(None)
+except Exception:
+    print("gir1.2-gst-plugins-base-1.0 gstreamer1.0-plugins-good " + " ".join(sorted(set(packages.values()))))
+else:
+    print(" ".join(sorted({p for e, p in packages.items() if Gst.ElementFactory.find(e) is None})))
+PY
+)"
+if [[ -z $mirror_missing ]]; then ok "Phone screen mirroring (GStreamer)"; else missing "Phone screen mirroring (GStreamer)" "$mirror_missing"; fi
 if command -v xclip >/dev/null 2>&1; then ok "Clipboard sync (xclip)"; else missing "Clipboard sync (xclip)" "xclip"; fi
 if command -v xdotool >/dev/null 2>&1; then ok "Remote input from the phone (xdotool)"; else missing "Remote input from the phone (xdotool)" "xdotool"; fi
 if command -v notify-send >/dev/null 2>&1; then ok "Desktop notifications (notify-send)"; else missing "Desktop notifications (notify-send)" "libnotify-bin"; fi

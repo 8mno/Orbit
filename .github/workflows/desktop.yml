@@ -19,7 +19,9 @@ jobs:
       - name: Install GTK runtime and Debian packaging tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y dpkg-dev python3-gi gir1.2-gtk-3.0 xvfb
+          sudo apt-get install -y dpkg-dev python3-gi gir1.2-gtk-3.0 xvfb ffmpeg \
+            gir1.2-gst-plugins-base-1.0 gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
+            gstreamer1.0-plugins-bad gstreamer1.0-libav gstreamer1.0-gtk3
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: desktop
@@ -53,6 +55,14 @@ jobs:
           kill "$daemon" || true
           cat "$work/ui.log"
           if grep -Eq "Traceback|CRITICAL|Error" "$work/ui.log"; then echo "window reported errors"; exit 1; fi
+      - name: Decode a real H.264 stream in the mirror window
+        run: |
+          work="$(mktemp -d)"
+          export ORBIT_CONFIG_DIR="$work/config" XDG_RUNTIME_DIR="$work/run"
+          mkdir -p "$ORBIT_CONFIG_DIR" "$XDG_RUNTIME_DIR"
+          ffmpeg -loglevel error -f lavfi -i testsrc=size=576x1024:rate=30 -t 2 \
+            -c:v libx264 -profile:v baseline -pix_fmt yuv420p -f h264 "$work/test.h264"
+          timeout 40 xvfb-run -a python3 ui/tests/mirror_decode_test.py "$work/test.h264"
       - name: Build Debian package
         run: ../scripts/build-deb.sh "$GITHUB_WORKSPACE/dist"
       - name: Validate Debian package
