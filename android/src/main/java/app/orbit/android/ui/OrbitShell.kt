@@ -55,7 +55,11 @@ enum class OrbitTab(val label: String, val icon: ImageVector) {
 /** Navigation handle passed to screens. Pages are strings such as "files" or "settings/about" (docs/UI_SPEC.md section 2). */
 class Nav(val open: (String) -> Unit, val back: () -> Unit, val goTab: (OrbitTab) -> Unit)
 
-fun parentPage(page: String): String = if (page.startsWith("settings/")) "settings" else ""
+fun parentPage(page: String): String = when {
+    page.startsWith("settings/") -> "settings"
+    page == "pcscreen" -> "remote"
+    else -> ""
+}
 
 @Composable
 fun OrbitShell(controller: LinkController) {
@@ -162,6 +166,7 @@ fun OrbitShell(controller: LinkController) {
                     page == "clipboard" -> ClipboardScreen(controller, state, nav)
                     page == "notifications" -> NotificationsScreen(state, setup, nav)
                     page == "remote" -> RemoteScreen(controller, state, setup, nav)
+                    page == "pcscreen" -> PcScreenScreen(controller, state, nav)
                     page == "share" -> ShareScreen(controller, state, nav)
                     page.startsWith("device/") -> DeviceDetailScreen(controller, state, page.removePrefix("device/"), nav)
                     page == "settings" -> SettingsHomeScreen(nav)

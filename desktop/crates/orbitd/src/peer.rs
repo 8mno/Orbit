@@ -308,7 +308,15 @@ where
                             remote_event_times.push_back(now);
                             let is_move = matches!(
                                 packet.body["action"].as_str(),
-                                Some("move" | "moveto" | "down" | "up")
+                                Some(
+                                    "move"
+                                        | "moveto"
+                                        | "down"
+                                        | "up"
+                                        | "downat"
+                                        | "upat"
+                                        | "clickat"
+                                )
                             );
                             match crate::remote_input::execute(&packet.body).await {
                                 // Pointer moves are fire-and-forget: a reply per move only adds traffic.

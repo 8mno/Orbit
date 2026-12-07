@@ -42,6 +42,12 @@ fun RemoteScreen(controller: LinkController, state: LinkState, setup: SetupStatu
     if (!connected) ErrorBanner("Connect to your PC to use remote control.", "Find devices", { nav.goTab(OrbitTab.Devices) }, warning = true)
 
     OrbitCard {
+        SectionTitle("PC screen")
+        Muted("See your PC's screen here and control it by touch.")
+        SecondaryButton("Open PC screen", { nav.open("pcscreen") }, connected, Modifier.fillMaxWidth())
+    }
+
+    OrbitCard {
         SectionTitle("Touchpad")
         Box(
             modifier = Modifier

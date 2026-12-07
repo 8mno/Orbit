@@ -47,6 +47,7 @@ fun SettingsHomeScreen(nav: Nav) {
     ScreenHeader("Settings", nav.back)
     OrbitCard {
         NavRow("General", "Device name", Icons.Filled.SettingsIcon, { nav.open("settings/general") })
+        NavRow("Features", "Turn off what you do not use", Icons.Filled.Check, { nav.open("settings/features") })
         NavRow("Files", "Where received files go", Icons.Filled.Send, { nav.open("settings/files") })
         NavRow("Notifications", "Mirroring and Orbit's messages", Icons.Filled.Notifications, { nav.open("settings/notifications") })
         NavRow("Permissions", "What Orbit needs to keep connected", Icons.Filled.Check, { nav.open("settings/permissions") })
@@ -62,6 +63,24 @@ fun SettingsPageScreen(id: String, controller: LinkController, setup: SetupStatu
     val context = LocalContext.current
     val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
     when (id) {
+        "features" -> {
+            ScreenHeader("Features", nav.back)
+            Muted("Everything is on until you switch it off. A switch that is off blocks that feature completely, even for your paired PC.")
+            OrbitCard {
+                SectionTitle("From your PC to this phone")
+                FeatureSwitch("Clipboard from the PC", "Let the PC put text on this phone's clipboard.", controller.allowClipboardFromPc) { controller.allowClipboardFromPc = it }
+                FeatureSwitch("Text and links from the PC", "Shared text opens a notification and is copied.", controller.allowTextFromPc) { controller.allowTextFromPc = it }
+                FeatureSwitch("Files from the PC", "Turn off to refuse every file the PC sends.", controller.allowFilesFromPc) { controller.allowFilesFromPc = it }
+                FeatureSwitch("PC screen sharing requests", "Let the PC ask to see this screen. Android still asks every time.", controller.allowScreenRequests) { controller.allowScreenRequests = it }
+                FeatureSwitch("PC taps and typing", "Let the PC control this phone (also needs Accessibility).", controller.allowRemoteControl) { controller.allowRemoteControl = it }
+            }
+            OrbitCard {
+                SectionTitle("From this phone to your PC")
+                FeatureSwitch("Phone notifications", "Show this phone's notifications on the PC. Pick apps under Notifications.", controller.forwardNotifications) { controller.forwardNotifications = it }
+                FeatureSwitch("Battery and storage", "Share battery level and free space with the PC.", controller.shareDeviceStatus) { controller.shareDeviceStatus = it }
+                FeatureSwitch("My picture", "Show your picture on the PC. Off removes it there.", controller.sharePhoto) { controller.sharePhoto = it }
+            }
+        }
         "general" -> {
             ScreenHeader("General", nav.back)
             val photoVersion by controller.photoVersion.collectAsState()
@@ -272,4 +291,13 @@ fun SetupRow(done: Boolean, title: String, actionLabel: String? = null, onAction
         )
         if (!done && actionLabel != null) SecondaryButton(actionLabel, onAction)
     }
+}
+
+@Composable
+private fun FeatureSwitch(title: String, helper: String, initial: Boolean, onChange: (Boolean) -> Unit) {
+    var on by remember(title) { mutableStateOf(initial) }
+    ToggleRow(title, helper, on, {
+        on = it
+        onChange(it)
+    })
 }

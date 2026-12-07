@@ -76,7 +76,7 @@ impl Request {
         Request {
             max_size: number("maxSize", 1280, 320, 1920),
             fps: number("fps", 15, 5, 30),
-            kbps: number("bitrate", 1500, 200, 8000),
+            kbps: number("kbps", 1500, 200, 8000),
         }
     }
 }

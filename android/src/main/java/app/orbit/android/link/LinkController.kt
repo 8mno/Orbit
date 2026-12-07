@@ -23,6 +23,7 @@ import app.orbit.android.ActivityNotifier
 import android.provider.OpenableColumns
 import app.orbit.android.core.Packet
 import app.orbit.android.core.Pairing
+import app.orbit.android.core.SCREEN_FRAME
 import app.orbit.android.remote.OrbitRemoteControlService
 import java.io.File
 import java.io.IOException
@@ -77,6 +78,16 @@ data class RemoteDeviceStatus(
     val storageFreeBytes: Long?,
     val updatedAt: Long,
 )
+/** The PC screen shown on this phone (Remote Control > PC screen). */
+data class PcScreenState(
+    val state: String = "",
+    val width: Int = 0,
+    val height: Int = 0,
+    val screenWidth: Int = 0,
+    val screenHeight: Int = 0,
+    val message: String = "",
+)
+
 /** A screen-sharing request from the desktop that is waiting for the user's permission. */
 typealias MirrorRequest = app.orbit.android.mirror.MirrorParams
 
@@ -121,6 +132,8 @@ private sealed interface Command {
     data object SendClipboard : Command
     data class SendText(val text: String) : Command
     data class SendRemoteInput(val body: JSONObject) : Command
+    data class StartPcScreen(val maxSize: Int, val fps: Int, val kbps: Int) : Command
+    data object StopPcScreen : Command
     data class SendNotification(val packageName: String, val title: String, val text: String, val postedAt: Long) : Command
     data class FileSendFailed(val transferId: String, val message: String) : Command
     data class ConnectionLost(val message: String) : Command
@@ -371,6 +384,41 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
     fun acceptIncomingFileToDownloads() = post(Command.AcceptIncomingFile(null))
 
     /** Files offered by a paired desktop are saved without asking. */
+    private fun flag(key: String) = prefs.getBoolean(key, true)
+    private fun setFlag(key: String, value: Boolean) = prefs.edit().putBoolean(key, value).apply()
+
+    /** Feature switches (Settings > Features). Everything is on until the user turns it off. */
+    var allowClipboardFromPc: Boolean
+        get() = flag("allowClipboardFromPc")
+        set(value) = setFlag("allowClipboardFromPc", value)
+    var allowTextFromPc: Boolean
+        get() = flag("allowTextFromPc")
+        set(value) = setFlag("allowTextFromPc", value)
+    var allowFilesFromPc: Boolean
+        get() = flag("allowFilesFromPc")
+        set(value) = setFlag("allowFilesFromPc", value)
+    var forwardNotifications: Boolean
+        get() = flag("forwardNotifications")
+        set(value) = setFlag("forwardNotifications", value)
+    var shareDeviceStatus: Boolean
+        get() = flag("shareDeviceStatus")
+        set(value) {
+            setFlag("shareDeviceStatus", value)
+            post(Command.SendStatus)
+        }
+    var sharePhoto: Boolean
+        get() = flag("sharePhoto")
+        set(value) {
+            setFlag("sharePhoto", value)
+            post(Command.SendPhoto)
+        }
+    var allowScreenRequests: Boolean
+        get() = flag("allowScreenRequests")
+        set(value) = setFlag("allowScreenRequests", value)
+    var allowRemoteControl: Boolean
+        get() = flag("allowRemoteControl")
+        set(value) = setFlag("allowRemoteControl", value)
+
     var startOnBoot: Boolean
         get() = prefs.getBoolean("startOnBoot", true)
         set(value) = prefs.edit().putBoolean("startOnBoot", value).apply()
@@ -478,6 +526,26 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
     fun sendRemoteInput(action: String, dx: Int = 0, dy: Int = 0, button: Int = 1) =
         post(Command.SendRemoteInput(JSONObject().put("action", action).put("dx", dx).put("dy", dy).put("button", button)))
 
+    private val mutablePcScreen = MutableStateFlow(PcScreenState())
+    val pcScreen: StateFlow<PcScreenState> = mutablePcScreen.asStateFlow()
+    val screenDecoder = app.orbit.android.pcscreen.ScreenDecoder()
+
+    /** Asks the PC to start showing its screen; the answer arrives in [pcScreen]. */
+    fun startPcScreen(maxSize: Int, fps: Int, kbps: Int) {
+        mutablePcScreen.value = PcScreenState(state = "requested")
+        post(Command.StartPcScreen(maxSize, fps, kbps))
+    }
+
+    fun stopPcScreen() {
+        post(Command.StopPcScreen)
+        mutablePcScreen.value = PcScreenState()
+        screenDecoder.reset()
+    }
+
+    /** Pointer input in PC screen pixels: "clickat", "downat", "upat" or "moveto". */
+    fun sendPointer(action: String, x: Int, y: Int, button: Int = 1) =
+        post(Command.SendRemoteInput(JSONObject().put("action", action).put("x", x).put("y", y).put("button", button)))
+
     fun sendRemoteScroll(direction: String, amount: Int = 1) =
         post(Command.SendRemoteInput(JSONObject().put("action", "scroll").put("direction", direction).put("amount", amount)))
 
@@ -487,6 +555,7 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
     fun sendRemoteKey(key: String) =
         post(Command.SendRemoteInput(JSONObject().put("action", "key").put("key", key)))
     fun sendNotification(packageName: String, title: String, text: String, postedAt: Long) {
+        if (!forwardNotifications) return
         rememberNotificationApp(packageName)
         if (packageName in blockedNotificationApps()) return
         post(Command.SendNotification(packageName, title, text, postedAt))
@@ -676,11 +745,12 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
         }
 
         suspend fun sendDeviceStatus() {
+            if (!shareDeviceStatus) return
             send(Packet.create("orbit.device.status", localDeviceStatus(identity)))
         }
 
         suspend fun sendOwnPhoto() {
-            val bytes = withContext(Dispatchers.IO) { photos.ownBytes() }
+            val bytes = if (sharePhoto) withContext(Dispatchers.IO) { photos.ownBytes() } else null
             if (bytes == null) {
                 send(Packet.create("orbit.device.photo", JSONObject().put("removed", true)))
             } else {
@@ -810,6 +880,7 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
                                 if (!rateLimited) remoteCommandTimes.addLast(now)
                                 val service = OrbitRemoteControlService.instance
                                 val error = when {
+                                    !allowRemoteControl -> "Remote control is turned off in Orbit's settings on the phone"
                                     rateLimited -> "Remote command rate limit exceeded"
                                     service == null -> "Enable Orbit remote input in Android Accessibility settings"
                                     else -> service.executeRemoteCommand(packet.body)
@@ -821,7 +892,9 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
                                     .put("reason", error ?: "")))
                             }
                             "orbit.mirror.start" -> {
-                                if (mutableState.value is LinkState.Connected) {
+                                if (!allowScreenRequests) {
+                                    reportMirror("denied", message = "Screen sharing is turned off in Orbit's settings on the phone")
+                                } else if (mutableState.value is LinkState.Connected) {
                                     mutableMirrorRequest.value = app.orbit.android.mirror.MirrorParams(
                                         maxSize = packet.body.optInt("maxSize", 1280).coerceIn(240, 2560),
                                         fps = packet.body.optInt("fps", 30).coerceIn(5, 60),
@@ -831,6 +904,19 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
                                     app.orbit.android.mirror.MirrorService.showRequestNotification(appContext)
                                 }
                             }
+                            "orbit.screen.state" -> {
+                                val state = PcScreenState(
+                                    state = packet.body.optString("state"),
+                                    width = packet.body.optInt("width"),
+                                    height = packet.body.optInt("height"),
+                                    screenWidth = packet.body.optInt("screenWidth"),
+                                    screenHeight = packet.body.optInt("screenHeight"),
+                                    message = packet.body.optString("message").take(200),
+                                )
+                                if (state.state == "started") screenDecoder.configure(state.width, state.height) else screenDecoder.reset()
+                                mutablePcScreen.value = state
+                            }
+                            SCREEN_FRAME -> screenDecoder.feed(packet.payload, packet.body.optBoolean("key"))
                             "orbit.mirror.stop" -> stopMirror()
                             "orbit.mirror.keyframe" -> app.orbit.android.mirror.MirrorService.requestKeyFrame()
                             "orbit.remote.result" -> {
@@ -850,7 +936,11 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
                             }
                             "orbit.clipboard.update" -> {
                                 val text = packet.body.optString("text")
-                                if (text.toByteArray(Charsets.UTF_8).size <= MAX_CLIPBOARD_BYTES) {
+                                if (!allowClipboardFromPc) {
+                                    send(Packet.create("orbit.clipboard.result", JSONObject()
+                                        .put("ok", false)
+                                        .put("reason", "Clipboard from the PC is turned off on the phone")))
+                                } else if (text.toByteArray(Charsets.UTF_8).size <= MAX_CLIPBOARD_BYTES) {
                                     val manager = appContext.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                                     manager.setPrimaryClip(ClipData.newPlainText("Orbit", text))
                                     mutableClipboardStatus.value = "Clipboard received from desktop"
@@ -865,7 +955,11 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
                             "orbit.share.text" -> {
                                 val text = packet.body.optString("text")
                                 val peerName = (mutableState.value as? LinkState.Connected)?.peer?.deviceName ?: "your PC"
-                                if (text.isNotEmpty() && text.toByteArray(Charsets.UTF_8).size <= MAX_CLIPBOARD_BYTES) {
+                                if (!allowTextFromPc) {
+                                    send(Packet.create("orbit.share.result", JSONObject()
+                                        .put("ok", false)
+                                        .put("reason", "Receiving text is turned off on the phone")))
+                                } else if (text.isNotEmpty() && text.toByteArray(Charsets.UTF_8).size <= MAX_CLIPBOARD_BYTES) {
                                     val manager = appContext.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                                     manager.setPrimaryClip(ClipData.newPlainText("Orbit", text))
                                     val link = text.trim().takeIf {
@@ -900,7 +994,11 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
                                 }
                             }
                             "orbit.file.offer" -> {
-                                if (mutableState.value !is LinkState.Connected || mutableIncomingFileOffer.value != null || receivingFile != null) {
+                                if (!allowFilesFromPc) {
+                                    send(Packet.create("orbit.file.reject", JSONObject()
+                                        .put("transferId", packet.body.optString("transferId"))
+                                        .put("reason", "Receiving files is turned off on the phone")))
+                                } else if (mutableState.value !is LinkState.Connected || mutableIncomingFileOffer.value != null || receivingFile != null) {
                                     send(Packet.create("orbit.file.reject", JSONObject()
                                         .put("transferId", packet.body.optString("transferId"))
                                         .put("reason", "Another file transfer is active")))
@@ -1129,6 +1227,17 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
                         }
 
                         Command.SendPhoto -> if (mutableState.value is LinkState.Connected) sendOwnPhoto()
+                        is Command.StartPcScreen -> if (mutableState.value is LinkState.Connected) {
+                            send(Packet.create("orbit.screen.start", JSONObject()
+                                .put("maxSize", event.command.maxSize)
+                                .put("fps", event.command.fps)
+                                .put("kbps", event.command.kbps)))
+                        }
+
+                        Command.StopPcScreen -> if (mutableState.value is LinkState.Connected) {
+                            send(Packet.create("orbit.screen.stop", JSONObject()))
+                        }
+
                         Command.SendStatus -> if (mutableState.value is LinkState.Connected) sendDeviceStatus()
 
                         Command.Ping -> if (mutableState.value is LinkState.Connected) {
@@ -1247,6 +1356,8 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
         } finally {
             mirrorSender = null
             stopMirror()
+            mutablePcScreen.value = PcScreenState()
+            screenDecoder.reset()
             timer?.cancel()
             keepAliveJob?.cancel()
             if (outgoingFile != null || receivingFile != null) {
