@@ -832,7 +832,9 @@ class OrbitWindow(Gtk.Window):
         self.connect("destroy", Gtk.main_quit)
         self.check_requirements()
         if self.settings["autoUpdateCheck"]:
-            self.check_updates(manual=False)
+            self.check_updates(manual=False, startup=True)
+        else:
+            self.set_update_status("Automatic update checks are off. Use Check for updates.")
         self.refresh()
         GLib.timeout_add_seconds(POLL_SECONDS, self.refresh)
         GLib.timeout_add_seconds(1800, self.periodic_update_check)
@@ -1330,6 +1332,49 @@ class OrbitWindow(Gtk.Window):
         categories.connect("row-selected", lambda _l, row: row and self.settings_stack.set_visible_child_name(row.section))
         categories.select_row(rows["general"])
 
+    def current_computer_name(self):
+        for path in (config_dir() / "device-name", Path("/etc/hostname")):
+            try:
+                text = path.read_text().strip()
+            except OSError:
+                continue
+            if text:
+                return text[:64]
+        return "linux"
+
+    def save_computer_name(self, _button):
+        name = "".join(ch for ch in self.name_entry.get_text().strip() if ch.isprintable())[:64]
+        if not name:
+            self.set_notice("Type a name first.")
+            return
+        try:
+            config_dir().mkdir(parents=True, exist_ok=True)
+            (config_dir() / "device-name").write_text(name + "\n")
+        except OSError as error:
+            self.set_notice("Could not save the name: {}".format(error))
+            return
+        self.restart_daemon()
+        self.set_notice("Saved. Your phone shows \"{}\" after it reconnects.".format(name))
+
+    def restart_daemon(self):
+        """Restarts orbitd so it picks up a new name (systemd install or AppImage)."""
+        try:
+            active = subprocess.run(["systemctl", "--user", "is-active", "--quiet", "orbitd"], check=False).returncode == 0
+        except OSError:
+            active = False
+        if active:
+            subprocess.run(["systemctl", "--user", "restart", "orbitd"], check=False)
+            return
+        binary = shutil.which("orbitd")
+        appdir = os.environ.get("APPDIR")
+        if not binary and appdir and (Path(appdir) / "usr/bin/orbitd").exists():
+            binary = str(Path(appdir) / "usr/bin/orbitd")
+        if not binary:
+            return
+        subprocess.run(["pkill", "-x", "orbitd"], check=False)
+        time.sleep(0.5)
+        subprocess.Popen([binary], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL, start_new_session=True)
+
     def setting_changed(self, key, value):
         self.settings[key] = value
         save_settings(self.settings)
@@ -1350,11 +1395,20 @@ class OrbitWindow(Gtk.Window):
         buttons.pack_start(push_button("Remove", self.remove_photo), False, False, 0)
         column.pack_start(buttons, False, False, 0)
         body.pack_start(picture, False, False, 0)
+        body.pack_start(label("Computer name", "title"), False, False, 0)
+        body.pack_start(label("The name your phone shows for this computer. Saving restarts Orbit's background service for a moment.", "muted", wrap=True), False, False, 0)
+        name_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        self.name_entry = Gtk.Entry()
+        self.name_entry.set_max_length(64)
+        self.name_entry.set_text(self.current_computer_name())
+        name_row.pack_start(self.name_entry, True, True, 0)
+        name_row.pack_start(push_button("Save name", self.save_computer_name, "suggested-action"), False, False, 0)
+        body.pack_start(name_row, False, False, 0)
         row, _s = toggle_row("Launch on startup", "Start Orbit automatically when you log in.", self.settings["launchOnStartup"], lambda v: self.setting_changed("launchOnStartup", v))
         body.pack_start(row, False, False, 0)
         row, _s = toggle_row("Minimize to tray", "Keep Orbit running in the notification area when the window is closed.", self.settings["minimizeToTray"], lambda v: self.setting_changed("minimizeToTray", v))
         body.pack_start(row, False, False, 0)
-        row, _s = toggle_row("Check for updates", "Automatically check once a day.", self.settings["autoUpdateCheck"], lambda v: self.setting_changed("autoUpdateCheck", v))
+        row, _s = toggle_row("Check for updates", "Checks on start and every few hours.", self.settings["autoUpdateCheck"], lambda v: self.setting_changed("autoUpdateCheck", v))
         body.pack_start(row, False, False, 0)
 
     def settings_appearance(self, body):
@@ -1384,9 +1438,24 @@ class OrbitWindow(Gtk.Window):
 
     def settings_updates(self, body):
         body.pack_start(value_row("Installed version", installed_version_label(), False), False, False, 0)
-        check = push_button("Check for updates", lambda _b: self.check_updates(manual=True))
-        check.set_halign(Gtk.Align.START)
-        body.pack_start(check, False, False, 0)
+        self.update_status = label("Checking for updates\u2026", "muted", wrap=True)
+        body.pack_start(self.update_status, False, False, 0)
+        self.update_status_notes = label("", "muted", wrap=True)
+        self.update_status_notes.set_no_show_all(True)
+        body.pack_start(self.update_status_notes, False, False, 0)
+        self.update_status_progress = Gtk.ProgressBar()
+        self.update_status_progress.set_no_show_all(True)
+        body.pack_start(self.update_status_progress, False, False, 0)
+        buttons = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        self.update_button2 = push_button("Update now", self.apply_update, "suggested-action")
+        self.update_button2.set_no_show_all(True)
+        buttons.pack_start(self.update_button2, False, False, 0)
+        self.restart_button2 = push_button("Restart Orbit", self.restart_orbit, "suggested-action")
+        self.restart_button2.set_no_show_all(True)
+        buttons.pack_start(self.restart_button2, False, False, 0)
+        self.check_button = push_button("Check for updates", lambda _b: self.check_updates(manual=True))
+        buttons.pack_start(self.check_button, False, False, 0)
+        body.pack_start(buttons, False, False, 0)
 
     def settings_advanced(self, body):
         self.advanced_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
@@ -1809,19 +1878,31 @@ class OrbitWindow(Gtk.Window):
         clipboard.set_text(self.missing_command, -1)
         self.set_notice("Install command copied. Paste it in a terminal.")
 
-    def check_updates(self, manual):
+    def set_update_status(self, text, available=False, notes="", busy=False):
+        self.update_status.set_text(text)
+        self.update_status_notes.set_text(notes)
+        self.update_status_notes.set_visible(bool(notes))
+        self.update_button2.set_visible(available)
+        self.update_button2.set_sensitive(not busy)
+        self.check_button.set_sensitive(not busy)
+        return False
+
+    def check_updates(self, manual, startup=False):
         """Looks for a newer release on GitHub: at most once a day automatically, on demand otherwise."""
         marker = config_dir() / "update-check"
         if not manual:
             if os.environ.get("ORBIT_NO_UPDATE_CHECK"):
                 return
-            try:
-                if time.time() - marker.stat().st_mtime < CHECK_INTERVAL_SECONDS:
-                    return
-            except OSError:
-                pass
+            if not startup:
+                try:
+                    if time.time() - marker.stat().st_mtime < CHECK_INTERVAL_SECONDS:
+                        return
+                except OSError:
+                    pass
         else:
             self.set_notice("Checking for updates…")
+        if getattr(self, "update_release", None) is None:
+            self.set_update_status("Checking for updates\u2026", busy=True)
 
         def worker():
             try:
@@ -1832,13 +1913,16 @@ class OrbitWindow(Gtk.Window):
                 except OSError:
                     pass
             except (OSError, ValueError) as error:
+                GLib.idle_add(self.set_update_status, "Could not check for updates ({}). Orbit retries by itself.".format(error))
                 if manual:
                     GLib.idle_add(self.set_notice, "Could not check for updates: {}".format(error))
                 return
             if latest and latest["build"] > installed_build():
                 GLib.idle_add(self.show_update, latest)
-            elif manual:
-                GLib.idle_add(self.set_notice, "Orbit is up to date.")
+            else:
+                GLib.idle_add(self.set_update_status, "Orbit is up to date (version {}).".format(installed_version_label()))
+                if manual:
+                    GLib.idle_add(self.set_notice, "Orbit is up to date.")
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -1865,11 +1949,16 @@ class OrbitWindow(Gtk.Window):
         self.update_card.show_all()
         self.update_progress.hide()
         self.restart_button.hide()
+        self.update_status_progress.hide()
+        self.restart_button2.hide()
+        self.set_update_status(text, available=bool(latest["deb"] or latest["appimage"]), notes="\n".join(lines))
         return False
 
     def set_update_progress(self, percent):
         self.update_progress.show()
         self.update_progress.set_fraction(percent / 100)
+        self.update_status_progress.show()
+        self.update_status_progress.set_fraction(percent / 100)
         self.set_notice("Downloading update… {}%".format(percent))
         return False
 
@@ -1878,6 +1967,7 @@ class OrbitWindow(Gtk.Window):
         if not latest:
             return
         self.update_button.set_sensitive(False)
+        self.update_button2.set_sensitive(False)
         appimage = os.environ.get("APPIMAGE")
 
         def progress(percent):
@@ -1921,13 +2011,18 @@ class OrbitWindow(Gtk.Window):
 
     def update_done(self, message, restart=False):
         self.update_details.set_text(message)
+        self.update_status.set_text(message)
         self.set_notice(message)
         self.update_progress.hide()
+        self.update_status_progress.hide()
         if restart:
             self.update_button.hide()
             self.restart_button.show()
+            self.update_button2.hide()
+            self.restart_button2.show()
         else:
             self.update_button.set_sensitive(True)
+            self.update_button2.set_sensitive(True)
         return False
 
     def restart_orbit(self, _button):
