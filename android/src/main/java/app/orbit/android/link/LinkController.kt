@@ -421,8 +421,32 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
 
     fun sendRemoteKey(key: String) =
         post(Command.SendRemoteInput(JSONObject().put("action", "key").put("key", key)))
-    fun sendNotification(packageName: String, title: String, text: String, postedAt: Long) =
+    fun sendNotification(packageName: String, title: String, text: String, postedAt: Long) {
+        rememberNotificationApp(packageName)
+        if (packageName in blockedNotificationApps()) return
         post(Command.SendNotification(packageName, title, text, postedAt))
+    }
+
+    /** Apps that posted a notification since Orbit started tracking, for the per-app filter. */
+    fun notificationApps(): List<String> =
+        (prefs.getStringSet("notificationApps", emptySet()) ?: emptySet()).toList().sorted()
+
+    fun blockedNotificationApps(): Set<String> =
+        prefs.getStringSet("blockedNotificationApps", emptySet()) ?: emptySet()
+
+    fun setNotificationAppBlocked(packageName: String, blocked: Boolean) {
+        val next = blockedNotificationApps().toMutableSet()
+        if (blocked) next.add(packageName) else next.remove(packageName)
+        prefs.edit().putStringSet("blockedNotificationApps", next).apply()
+    }
+
+    private fun rememberNotificationApp(packageName: String) {
+        synchronized(prefs) {
+            val known = prefs.getStringSet("notificationApps", emptySet()) ?: emptySet()
+            if (packageName in known || known.size >= 200) return
+            prefs.edit().putStringSet("notificationApps", known + packageName).apply()
+        }
+    }
 
     fun disconnect() {
         reconnectRequested = false

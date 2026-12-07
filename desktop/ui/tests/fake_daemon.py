@@ -39,6 +39,8 @@ def main():
         "remoteControlEnabled": False,
         "pending": {"deviceId": "e" * 32, "deviceName": "New Phone", "code": "123456"},
         "connected": [device],
+        "clipboardHistory": [{"text": "https://example.org/some/long/link", "direction": "received", "at": 1700000000}],
+        "notifications": [{"app": "com.whatsapp", "title": "Sam", "body": "See you at 6?", "at": 1700000000}],
         "transfers": [
             {"id": "t1", "deviceId": "a" * 32, "name": "holiday-video.mp4", "direction": "sending", "done": 734003200, "total": 2147483648, "bytesPerSecond": 9437184}
         ],

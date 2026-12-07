@@ -3,8 +3,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
 use orbit_core::{
-    ActivityItem, DeviceStatus, Packet, PairedDevice, PendingPairing, StatusReply,
-    TransferProgress, PROTOCOL_VERSION,
+    ActivityItem, ClipboardItem, DeviceStatus, NotificationItem, Packet, PairedDevice,
+    PendingPairing, StatusReply, TransferProgress, PROTOCOL_VERSION,
 };
 use orbit_net::pairing::verification_code;
 use orbit_net::{Identity, TrustStore};
@@ -36,6 +36,8 @@ pub struct State {
     remote_control_enabled: AtomicBool,
     activity: Mutex<VecDeque<ActivityItem>>,
     progress: Mutex<HashMap<String, Progress>>,
+    clipboard_history: Mutex<VecDeque<ClipboardItem>>,
+    notifications: Mutex<VecDeque<NotificationItem>>,
 }
 
 struct Progress {
@@ -59,6 +61,8 @@ impl State {
             activity: Mutex::new(VecDeque::new()),
             remote_control_enabled: AtomicBool::new(false),
             progress: Mutex::new(HashMap::new()),
+            clipboard_history: Mutex::new(VecDeque::new()),
+            notifications: Mutex::new(VecDeque::new()),
         }
     }
 
@@ -288,8 +292,45 @@ impl State {
             pending: self.pending_info(),
             connected: self.connections.lock().unwrap().keys().cloned().collect(),
             activity: self.activity.lock().unwrap().iter().cloned().collect(),
+            clipboard_history: self
+                .clipboard_history
+                .lock()
+                .unwrap()
+                .iter()
+                .cloned()
+                .collect(),
+            notifications: self.notifications.lock().unwrap().iter().cloned().collect(),
             transfers: self.transfers_in_progress(),
         }
+    }
+
+    /// Remembers a clipboard text that was received from or sent to the phone (newest first, 20 kept).
+    pub fn record_clipboard(&self, direction: &str, text: &str) {
+        if text.trim().is_empty() {
+            return;
+        }
+        let mut history = self.clipboard_history.lock().unwrap();
+        if history.front().is_some_and(|item| item.text == text) {
+            return;
+        }
+        history.push_front(ClipboardItem {
+            text: text.to_string(),
+            direction: direction.to_string(),
+            at: now_secs(),
+        });
+        history.truncate(20);
+    }
+
+    /// Remembers a forwarded phone notification (newest first, 30 kept).
+    pub fn record_notification(&self, app: &str, title: &str, body: &str) {
+        let mut list = self.notifications.lock().unwrap();
+        list.push_front(NotificationItem {
+            app: app.to_string(),
+            title: title.to_string(),
+            body: body.to_string(),
+            at: now_secs(),
+        });
+        list.truncate(30);
     }
 
     /// Starts tracking a running transfer; `done` is the part that already exists (resume).
@@ -361,4 +402,11 @@ impl State {
         });
         feed.truncate(30);
     }
+}
+
+fn now_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
 }

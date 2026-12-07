@@ -20,6 +20,9 @@ pub async fn receive(state: &State, text: &str) -> Result<(), String> {
     }
     let link = is_link(text);
     let copied = write_text(text).await;
+    if copied.is_ok() {
+        state.record_clipboard("received", text);
+    }
     let preview: String = text.chars().take(140).collect();
     let (title, note) = if link {
         ("Link from your phone", "Copied to your clipboard")

@@ -78,7 +78,10 @@ pub async fn handle_control(state: Arc<State>, mut stream: UnixStream) -> Result
                 )
                 .await
             {
-                Ok(()) => ok(),
+                Ok(()) => {
+                    state.record_clipboard("sent", &text);
+                    ok()
+                }
                 Err(message) => error(&message),
             },
             Err(message) => error(&message),

@@ -170,6 +170,7 @@ where
                     };
                     match result {
                         Ok(()) => {
+                            state.record_clipboard("received", text);
                             send(
                                 stream,
                                 &Packet::new("orbit.clipboard.result", json!({ "ok": true })),
@@ -203,6 +204,9 @@ where
                     let package_name = packet.body["packageName"].as_str().unwrap_or("");
                     let title = packet.body["title"].as_str().unwrap_or("");
                     let body = packet.body["text"].as_str().unwrap_or("");
+                    if package_name.len() <= 256 && title.len() <= 512 && body.len() <= 8 * 1024 {
+                        state.record_notification(package_name, title, body);
+                    }
                     let result = crate::notification::show(package_name, title, body).await;
                     let response = match result {
                         Ok(()) => Packet::new("orbit.notification.result", json!({ "ok": true })),

@@ -25,6 +25,7 @@ class OrbitConnectionService : Service() {
         }
         startForeground(NOTIFICATION_ID, notification())
         (application as OrbitApp).controller.resumeAutoReconnect()
+        (application as OrbitApp).updates.startPeriodicChecks()
         return START_STICKY
     }
 

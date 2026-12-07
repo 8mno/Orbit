@@ -144,6 +144,28 @@ fun SettingsPageScreen(id: String, controller: LinkController, setup: SetupStatu
                     notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
                 }
             }
+            val apps = remember { controller.notificationApps() }
+            OrbitCard {
+                SectionTitle("Apps")
+                if (apps.isEmpty()) {
+                    Muted("Apps that send notifications show up here after their first one. Turn an app off to stop forwarding its notifications to your PC.")
+                } else {
+                    Muted("Choose which apps may send notifications to your PC.")
+                    apps.forEach { pkg ->
+                        val appLabel = remember(pkg) {
+                            runCatching {
+                                val pm = context.packageManager
+                                pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
+                            }.getOrDefault(pkg)
+                        }
+                        var allowed by remember(pkg) { mutableStateOf(pkg !in controller.blockedNotificationApps()) }
+                        ToggleRow(appLabel, pkg, allowed, {
+                            allowed = it
+                            controller.setNotificationAppBlocked(pkg, !it)
+                        })
+                    }
+                }
+            }
         }
         "permissions" -> {
             ScreenHeader("Permissions", nav.back)
