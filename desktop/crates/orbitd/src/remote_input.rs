@@ -57,6 +57,26 @@ fn command_args(body: &Value) -> Result<Vec<String>, String> {
                 dy.to_string(),
             ]
         }
+        "moveto" => {
+            let x = body["x"].as_i64().ok_or("invalid x position")?;
+            let y = body["y"].as_i64().ok_or("invalid y position")?;
+            if !(0..=16384).contains(&x) || !(0..=16384).contains(&y) {
+                return Err("pointer position is outside the screen".into());
+            }
+            vec!["mousemove".into(), x.to_string(), y.to_string()]
+        }
+        "down" | "up" => {
+            let button = body["button"].as_u64().unwrap_or(1);
+            if !(1..=3).contains(&button) {
+                return Err("only left, middle, and right mouse buttons are allowed".into());
+            }
+            let name = if action == "down" {
+                "mousedown"
+            } else {
+                "mouseup"
+            };
+            vec![name.into(), button.to_string()]
+        }
         "click" => {
             let button = body["button"].as_u64().ok_or("invalid mouse button")?;
             if !(1..=3).contains(&button) {
@@ -133,5 +153,15 @@ mod tests {
         assert!(command_args(&json!({ "action": "click", "button": 9 })).is_err());
         assert!(command_args(&json!({ "action": "shell", "command": "id" })).is_err());
         assert!(command_args(&json!({ "action": "type", "text": "hello" })).is_ok());
+        assert_eq!(
+            command_args(&json!({ "action": "moveto", "x": 10, "y": 20 })).unwrap(),
+            vec!["mousemove", "10", "20"]
+        );
+        assert!(command_args(&json!({ "action": "moveto", "x": -1, "y": 20 })).is_err());
+        assert_eq!(
+            command_args(&json!({ "action": "down", "button": 1 })).unwrap(),
+            vec!["mousedown", "1"]
+        );
+        assert!(command_args(&json!({ "action": "up", "button": 7 })).is_err());
     }
 }

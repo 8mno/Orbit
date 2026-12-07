@@ -37,6 +37,8 @@ pub struct State {
     activity: Mutex<VecDeque<ActivityItem>>,
     progress: Mutex<HashMap<String, Progress>>,
     pub mirror: crate::mirror::MirrorHub,
+    pub screen: crate::screen::ScreenShare,
+    pub features: crate::features::FeatureStore,
     clipboard_history: Mutex<VecDeque<ClipboardItem>>,
     notifications: Mutex<VecDeque<NotificationItem>>,
 }
@@ -63,6 +65,10 @@ impl State {
             remote_control_enabled: AtomicBool::new(false),
             progress: Mutex::new(HashMap::new()),
             mirror: crate::mirror::MirrorHub::default(),
+            screen: crate::screen::ScreenShare::default(),
+            features: crate::features::FeatureStore::load(
+                orbit_core::paths::config_dir().join("features.json"),
+            ),
             clipboard_history: Mutex::new(VecDeque::new()),
             notifications: Mutex::new(VecDeque::new()),
         }
@@ -261,6 +267,12 @@ impl State {
     }
 
     /// Queues a packet for the active authenticated session.
+    /// Queues a packet without waiting; false when the connection is gone or its queue is full.
+    pub fn try_send_to_device(&self, device_id: &str, packet: Packet) -> bool {
+        let sender = self.connections.lock().unwrap().get(device_id).cloned();
+        sender.is_some_and(|sender| sender.try_send(packet).is_ok())
+    }
+
     pub async fn send_to_device(&self, device_id: &str, packet: Packet) -> Result<(), String> {
         let sender = self
             .connections
@@ -303,13 +315,15 @@ impl State {
                 .collect(),
             notifications: self.notifications.lock().unwrap().iter().cloned().collect(),
             mirror: self.mirror.status(),
+            screen_share: self.screen.status(),
+            features: self.features.all(),
             transfers: self.transfers_in_progress(),
         }
     }
 
     /// Remembers a clipboard text that was received from or sent to the phone (newest first, 20 kept).
     pub fn record_clipboard(&self, direction: &str, text: &str) {
-        if text.trim().is_empty() {
+        if text.trim().is_empty() || !self.features.enabled("keepHistory") {
             return;
         }
         let mut history = self.clipboard_history.lock().unwrap();
@@ -326,6 +340,9 @@ impl State {
 
     /// Remembers a forwarded phone notification (newest first, 30 kept).
     pub fn record_notification(&self, app: &str, title: &str, body: &str) {
+        if !self.features.enabled("keepHistory") {
+            return;
+        }
         let mut list = self.notifications.lock().unwrap();
         list.push_front(NotificationItem {
             app: app.to_string(),

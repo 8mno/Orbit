@@ -9,9 +9,10 @@ mod reader;
 
 pub use control::{
     ActivityItem, ClipboardItem, DeviceStatus, MirrorStatus, NotificationItem, PairedDevice,
-    PendingPairing, StatusReply, TransferProgress,
+    PendingPairing, ScreenShareStatus, StatusReply, TransferProgress,
 };
 pub use packet::{
     has_payload, Error, Packet, DATA_PACKET, MAX_PAYLOAD_SIZE, MIRROR_FRAME, PROTOCOL_VERSION,
+    SCREEN_FRAME,
 };
 pub use reader::{PacketReader, MAX_PACKET_SIZE};

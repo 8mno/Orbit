@@ -163,7 +163,9 @@ where
                 }
                 "orbit.clipboard.set" if trusted => {
                     let text = packet.body["text"].as_str().unwrap_or("");
-                    let result = if text.len() <= MAX_CLIPBOARD_BYTES {
+                    let result = if !state.features.enabled("clipboardFromPhone") {
+                        Err("Clipboard sync from the phone is turned off on this PC".to_string())
+                    } else if text.len() <= MAX_CLIPBOARD_BYTES {
                         write_text(text).await
                     } else {
                         Err("clipboard text exceeds the 128 KiB limit".to_string())
@@ -191,7 +193,11 @@ where
                 }
                 "orbit.share.text" if trusted => {
                     let text = packet.body["text"].as_str().unwrap_or("");
-                    let response = match crate::share::receive(state, text).await {
+                    let response = match if state.features.enabled("textFromPhone") {
+                        crate::share::receive(state, text).await
+                    } else {
+                        Err("Receiving text is turned off on this PC".to_string())
+                    } {
                         Ok(()) => Packet::new("orbit.share.result", json!({ "ok": true })),
                         Err(error) => Packet::new(
                             "orbit.share.result",
@@ -207,7 +213,11 @@ where
                     if package_name.len() <= 256 && title.len() <= 512 && body.len() <= 8 * 1024 {
                         state.record_notification(package_name, title, body);
                     }
-                    let result = crate::notification::show(package_name, title, body).await;
+                    let result = if state.features.enabled("notificationsFromPhone") {
+                        crate::notification::show(package_name, title, body).await
+                    } else {
+                        Err("Phone notifications are turned off on this PC".to_string())
+                    };
                     let response = match result {
                         Ok(()) => Packet::new("orbit.notification.result", json!({ "ok": true })),
                         Err(error) => Packet::new(
@@ -217,6 +227,48 @@ where
                     };
                     send(stream, &response).await?;
                 }
+                "orbit.screen.start" if trusted => {
+                    let denied = if !state.remote_control_enabled() {
+                        Some("Turn on \"Phone controls this computer\" in Orbit on the PC first")
+                    } else if !state.features.enabled("screenForPhone") {
+                        Some("Showing this screen on the phone is turned off in Orbit's settings on the PC")
+                    } else {
+                        None
+                    };
+                    let reply = match denied {
+                        Some(message) => Some(message.to_string()),
+                        None => match crate::screen::start(
+                            state.clone(),
+                            device_id.clone(),
+                            crate::screen::Request::from_body(&packet.body),
+                        )
+                        .await
+                        {
+                            Ok(()) => {
+                                tokio::spawn(crate::notification::notify_local(
+                                    "Orbit".to_string(),
+                                    "Your phone is viewing this screen. Turn off \"Phone controls this computer\" to stop it.".to_string(),
+                                ));
+                                None
+                            }
+                            Err(message) => Some(message),
+                        },
+                    };
+                    if let Some(message) = reply {
+                        send(
+                            stream,
+                            &Packet::new(
+                                "orbit.screen.state",
+                                json!({ "state": "denied", "message": message }),
+                            ),
+                        )
+                        .await?;
+                    }
+                }
+                "orbit.screen.stop" if trusted => {
+                    state.screen.device_gone(&device_id);
+                }
+                "orbit.screen.keyframe" if trusted => {}
                 "orbit.mirror.state" if trusted => {
                     state.mirror.set_state(&device_id, &packet.body);
                 }
@@ -254,7 +306,10 @@ where
                             )
                         } else {
                             remote_event_times.push_back(now);
-                            let is_move = packet.body["action"].as_str() == Some("move");
+                            let is_move = matches!(
+                                packet.body["action"].as_str(),
+                                Some("move" | "moveto" | "down" | "up")
+                            );
                             match crate::remote_input::execute(&packet.body).await {
                                 // Pointer moves are fire-and-forget: a reply per move only adds traffic.
                                 Ok(()) if is_move => continue,
@@ -275,6 +330,9 @@ where
                     let sha256 = packet.body["sha256"].as_str().unwrap_or("");
                     let file_key = packet.body["fileKey"].as_str().unwrap_or("");
                     let response = match size {
+                        _ if !state.features.enabled("filesFromPhone") => {
+                            Err("Receiving files is turned off on this PC".to_string())
+                        }
                         _ if transfers.len() >= 2 => {
                             Err("too many active file transfers".to_string())
                         }
@@ -465,6 +523,7 @@ impl Drop for ConnectionGuard {
         {
             self.state.cancel_transfers_for_device(&self.device_id);
             self.state.mirror.device_gone(&self.device_id);
+            self.state.screen.device_gone(&self.device_id);
             if self.state.is_trusted_device(&self.device_id) {
                 self.state.log_activity(
                     "connection",
