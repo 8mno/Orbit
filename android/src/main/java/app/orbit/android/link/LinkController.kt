@@ -916,7 +916,7 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
                                 if (state.state == "started") screenDecoder.configure(state.width, state.height) else screenDecoder.reset()
                                 mutablePcScreen.value = state
                             }
-                            SCREEN_FRAME -> screenDecoder.feed(packet.payload, packet.body.optBoolean("key"))
+                            SCREEN_FRAME -> packet.payload?.let { screenDecoder.feed(it, packet.body.optBoolean("key")) }
                             "orbit.mirror.stop" -> stopMirror()
                             "orbit.mirror.keyframe" -> app.orbit.android.mirror.MirrorService.requestKeyFrame()
                             "orbit.remote.result" -> {

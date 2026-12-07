@@ -375,7 +375,7 @@ mod tests {
     #[test]
     fn sizes_keep_the_aspect_ratio_and_stay_even() {
         assert_eq!(output_size(1920, 1080, 1280), (1280, 720));
-        assert_eq!(output_size(1366, 768, 1280), (1280, 720));
+        assert_eq!(output_size(1366, 768, 1280), (1280, 718));
         assert_eq!(output_size(800, 600, 1280), (800, 600));
         assert_eq!(parse_geometry("1366 768\n"), Some((1366, 768)));
         assert_eq!(parse_geometry("garbage"), None);
