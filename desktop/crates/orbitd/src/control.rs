@@ -192,7 +192,7 @@ pub async fn handle_control(state: Arc<State>, mut stream: UnixStream) -> Result
     } else if let Some(arguments) = command.strip_prefix("find-phone ") {
         match arguments.split_whitespace().collect::<Vec<_>>().as_slice() {
             [device_id, action @ ("start" | "stop")] => {
-                let packet = Packet::new(&format!("orbit.find.{action}"), json!({}));
+                let packet = Packet::new(format!("orbit.find.{action}"), json!({}));
                 match state.send_to_device(device_id, packet).await {
                     Ok(()) => ok(),
                     Err(message) => error(&message),
