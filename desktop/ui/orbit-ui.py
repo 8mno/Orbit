@@ -696,7 +696,7 @@ def clipboard_row(entry, on_copy):
     return row
 
 
-def notification_row(entry):
+def notification_row(entry, on_reply=None):
     box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
     head = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
     app = str(entry.get("app", "")).rsplit(".", 1)[-1] or "app"
@@ -708,6 +708,10 @@ def notification_row(entry):
     body = label(" ".join(str(entry.get("body", "")).split())[:240], "muted")
     body.set_ellipsize(3)
     box.pack_start(body, False, False, 0)
+    if on_reply is not None and entry.get("replyId"):
+        reply = push_button("Reply", lambda _b, e=entry: on_reply(e))
+        reply.set_halign(Gtk.Align.START)
+        box.pack_start(reply, False, False, 0)
     return box
 
 
@@ -1386,9 +1390,31 @@ class OrbitWindow(Gtk.Window):
             ("Send Text", "mail-send-symbolic", lambda _b: self.navigate("share")),
             ("Control Phone", "input-mouse-symbolic", lambda _b: self.navigate("remote")),
             ("View Notifications", "preferences-system-notifications-symbolic", lambda _b: self.navigate("notifications")),
+            ("Find Phone", "find-location-symbolic", lambda _b: self.require_target(lambda i, _n: self.phone_command("find-phone {} start".format(i)))),
         ]
         for index, (text, icon, callback) in enumerate(tiles):
             grid.attach(tile_button(text, icon, callback), index % 3, index // 3, 1, 1)
+
+        self.phone_card = card(8)
+        self.phone_card.set_no_show_all(True)
+        page.pack_start(self.phone_card, False, False, 0)
+        self.ring_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        self.ring_row.pack_start(label("Your phone is ringing.", "title"), True, True, 0)
+        self.ring_row.pack_end(push_button("Stop ringing", lambda _b: self.stop_ringing(), "suggested-action"), False, False, 0)
+        self.phone_card.pack_start(self.ring_row, False, False, 0)
+        self.media_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        self.media_title = label("", "title", wrap=True)
+        self.media_artist = label("", "muted", wrap=True)
+        self.media_box.pack_start(label("Playing on your phone", "muted"), False, False, 0)
+        self.media_box.pack_start(self.media_title, False, False, 0)
+        self.media_box.pack_start(self.media_artist, False, False, 0)
+        media_buttons = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        media_buttons.pack_start(push_button("Previous", lambda _b: self.media_command("previous")), False, False, 0)
+        self.media_play = push_button("Play / Pause", lambda _b: self.media_command("playpause"), "suggested-action")
+        media_buttons.pack_start(self.media_play, False, False, 0)
+        media_buttons.pack_start(push_button("Next", lambda _b: self.media_command("next")), False, False, 0)
+        self.media_box.pack_start(media_buttons, False, False, 0)
+        self.phone_card.pack_start(self.media_box, False, False, 0)
 
         self.home_info = card(8)
         page.pack_start(self.home_info, False, False, 0)
@@ -1789,6 +1815,7 @@ class OrbitWindow(Gtk.Window):
             self.syncing_features = False
 
     NOTIFICATION_SWITCHES = [
+        ("quietMode", "Quiet mode", "Hold back every pop-up until you turn this off. Nothing is lost; it all still appears in Orbit."),
         ("popupPhoneNotifications", "Phone notifications", "Show each phone notification as a desktop pop-up. They still appear in the list in Orbit."),
         ("popupFiles", "Files sent and received", "Pop up when a file reaches this computer or your phone."),
         ("popupText", "Text and links from the phone", "Pop up when the phone shares text or a link."),
@@ -1804,11 +1831,51 @@ class OrbitWindow(Gtk.Window):
             row, switch = toggle_row(title, helper, True, lambda active, n=name: self.set_feature(n, active))
             self.feature_switches[name] = switch
             body.pack_start(row, False, False, 0)
+        self.build_quiet_hours(body)
         row, _s = toggle_row("Update available", "Pop up once when a new version of Orbit is ready.", self.settings["notifyUpdates"], lambda v: self.setting_changed("notifyUpdates", v))
         body.pack_start(row, False, False, 0)
         test = push_button("Send a test pop-up", self.send_test_popup)
         test.set_halign(Gtk.Align.START)
         body.pack_start(test, False, False, 0)
+
+    def build_quiet_hours(self, body):
+        self.syncing_quiet = True
+        row, self.quiet_switch = toggle_row("Quiet hours", "Hold back pop-ups every day between these hours (24-hour clock).", False, lambda active: self.quiet_hours_changed())
+        body.pack_start(row, False, False, 0)
+        hours = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        self.quiet_start = Gtk.SpinButton.new_with_range(0, 23, 1)
+        self.quiet_end = Gtk.SpinButton.new_with_range(0, 23, 1)
+        self.quiet_start.set_value(22)
+        self.quiet_end.set_value(7)
+        for spin in (self.quiet_start, self.quiet_end):
+            spin.connect("value-changed", lambda _s: self.quiet_hours_changed())
+        hours.pack_start(label("From", "muted"), False, False, 0)
+        hours.pack_start(self.quiet_start, False, False, 0)
+        hours.pack_start(label("to", "muted"), False, False, 0)
+        hours.pack_start(self.quiet_end, False, False, 0)
+        body.pack_start(hours, False, False, 0)
+        self.syncing_quiet = False
+
+    def quiet_hours_changed(self):
+        if getattr(self, "syncing_quiet", True):
+            return
+        if self.quiet_switch.get_active():
+            command = "quiet-hours {} {}".format(int(self.quiet_start.get_value()), int(self.quiet_end.get_value()))
+        else:
+            command = "quiet-hours off"
+        self.phone_command(command)
+
+    def sync_quiet_hours(self, hours):
+        if not hasattr(self, "quiet_switch"):
+            return
+        self.syncing_quiet = True
+        try:
+            self.quiet_switch.set_active(bool(hours))
+            if hours:
+                self.quiet_start.set_value(hours.get("start", 22))
+                self.quiet_end.set_value(hours.get("end", 7))
+        finally:
+            self.syncing_quiet = False
 
     def send_test_popup(self, _button):
         try:
@@ -1957,12 +2024,22 @@ class OrbitWindow(Gtk.Window):
         self.notifications_state.set_text("Phone connected" if self.home_target else "Phone offline")
         self.set_pill(self.notifications_state, "Phone connected" if self.home_target else "Phone offline", "online" if self.home_target else "offline")
         self.update_info_cards(report if self.home_target else {})
+        ringing = bool(status.get("findPhone")) and self.home_target is not None
+        media = status.get("media") if self.home_target else None
+        self.ring_row.set_visible(ringing)
+        self.media_box.set_visible(bool(media))
+        if media:
+            self.media_title.set_text(str(media.get("title", "")) or "Unknown")
+            line = " \u00b7 ".join(part for part in (str(media.get("artist", "")), str(media.get("app", ""))) if part)
+            self.media_artist.set_text(line)
+            self.media_play.set_label("Pause" if media.get("playing") else "Play")
+        self.phone_card.set_visible(ringing or bool(media))
 
         self.render_list("clipboard", self.clipboard_box, status.get("clipboardHistory") or [],
                          lambda e: clipboard_row(e, self.copy_to_clipboard),
                          ("edit-paste-symbolic", "Nothing yet. Text copied on your phone or sent to it shows up here."))
         self.render_list("notifications", self.notification_box, status.get("notifications") or [],
-                         notification_row,
+                         lambda e: notification_row(e, self.reply_to),
                          ("preferences-system-notifications-symbolic", "No phone notifications yet."))
 
         running = status.get("transfers") or []
@@ -2006,6 +2083,50 @@ class OrbitWindow(Gtk.Window):
         for entry in items:
             box.pack_start(make_row(entry), False, False, 0)
         box.show_all()
+
+    def phone_command(self, command):
+        try:
+            request(command)
+        except (OSError, RuntimeError, ValueError) as error:
+            self.show_error(str(error))
+            return False
+        return True
+
+    def stop_ringing(self):
+        if self.home_target:
+            self.phone_command("find-phone {} stop".format(self.home_target[0]))
+
+    def media_command(self, action):
+        if self.home_target:
+            self.phone_command("media {} {}".format(self.home_target[0], action))
+
+    def reply_to(self, entry):
+        device_id = str(entry.get("deviceId", ""))
+        reply_id = str(entry.get("replyId", ""))
+        if not DEVICE_ID_RE.fullmatch(device_id) or not reply_id:
+            self.show_error("This notification cannot be answered from here.")
+            return
+        dialog = Gtk.Dialog(title="Reply", transient_for=self, modal=True)
+        dialog.add_button("Cancel", Gtk.ResponseType.CANCEL)
+        send = dialog.add_button("Send", Gtk.ResponseType.OK)
+        send.get_style_context().add_class("suggested-action")
+        area = dialog.get_content_area()
+        area.set_border_width(14)
+        area.set_spacing(8)
+        area.pack_start(label("{}: {}".format(str(entry.get("app", "")).rsplit(".", 1)[-1], entry.get("title", "")), "title", wrap=True), False, False, 0)
+        area.pack_start(label(" ".join(str(entry.get("body", "")).split())[:240], "muted", wrap=True), False, False, 0)
+        field = Gtk.Entry()
+        field.set_max_length(500)
+        field.set_activates_default(True)
+        area.pack_start(field, False, False, 0)
+        dialog.set_default_response(Gtk.ResponseType.OK)
+        dialog.show_all()
+        response = dialog.run()
+        text = " ".join(field.get_text().split())
+        dialog.destroy()
+        if response == Gtk.ResponseType.OK and text:
+            if self.phone_command("reply {}\t{}\t{}".format(device_id, reply_id, text)):
+                self.set_notice("Reply sent.")
 
     def copy_to_clipboard(self, text):
         Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD).set_text(text, -1)
@@ -2127,6 +2248,7 @@ class OrbitWindow(Gtk.Window):
         try:
             status = request("status")
             self.sync_features(status.get("features") or {})
+            self.sync_quiet_hours(status.get("quietHours"))
             self.remote_enabled = bool(status.get("remoteControlEnabled"))
             if self.remote_enabled:
                 viewing = status.get("screenShare")

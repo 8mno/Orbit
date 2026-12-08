@@ -76,12 +76,16 @@ fun SettingsPageScreen(id: String, controller: LinkController, setup: SetupStatu
                 FeatureSwitch("Files from the PC", "Turn off to refuse every file the PC sends.", controller.allowFilesFromPc) { controller.allowFilesFromPc = it }
                 FeatureSwitch("PC screen sharing requests", "Let the PC ask to see this screen. Android still asks every time.", controller.allowScreenRequests) { controller.allowScreenRequests = it }
                 FeatureSwitch("PC taps and typing", "Let the PC control this phone (also needs Accessibility).", controller.allowRemoteControl) { controller.allowRemoteControl = it }
+                FeatureSwitch("Find my phone", "Let the PC make this phone ring at full volume.", controller.allowFindPhone) { controller.allowFindPhone = it }
+                FeatureSwitch("PC controls playback", "Let the PC play, pause and skip what this phone is playing.", controller.allowMediaControl) { controller.allowMediaControl = it }
+                FeatureSwitch("Replies from the PC", "Let the PC answer chat notifications from this phone. Needs notification access.", controller.allowReplies) { controller.allowReplies = it }
             }
             OrbitCard {
                 SectionTitle("From this phone to your PC")
                 FeatureSwitch("Phone notifications", "Show this phone's notifications on the PC. Pick apps under Notifications.", controller.forwardNotifications) { controller.forwardNotifications = it }
                 FeatureSwitch("Battery and storage", "Share battery level and free space with the PC.", controller.shareDeviceStatus) { controller.shareDeviceStatus = it }
                 FeatureSwitch("My picture", "Show your picture on the PC. Off removes it there.", controller.sharePhoto) { controller.sharePhoto = it }
+                FeatureSwitch("What is playing", "Show the song or video playing here on the PC. Needs notification access.", controller.shareMedia) { controller.shareMedia = it }
             }
         }
         "general" -> {
@@ -164,6 +168,31 @@ fun SettingsPageScreen(id: String, controller: LinkController, setup: SetupStatu
             var notifyText by remember { mutableStateOf(controller.notifyText) }
             var notifyUpdates by remember { mutableStateOf(updates.notify) }
             var hideContent by remember { mutableStateOf(controller.hideNotificationContent) }
+            var quietOn by remember { mutableStateOf(controller.quiet.enabled) }
+            var hoursOn by remember { mutableStateOf(controller.quiet.hoursEnabled) }
+            var startHour by remember { mutableStateOf(controller.quiet.startHour) }
+            var endHour by remember { mutableStateOf(controller.quiet.endHour) }
+            OrbitCard {
+                SectionTitle("Quiet mode")
+                ToggleRow("Quiet mode", "Hold back all of Orbit's alerts on this phone until you switch it off. Find my phone still rings.", quietOn, {
+                    quietOn = it
+                    controller.quiet.enabled = it
+                })
+                ToggleRow("Quiet hours", "Hold back alerts every day between these hours.", hoursOn, {
+                    hoursOn = it
+                    controller.quiet.hoursEnabled = it
+                })
+                if (hoursOn) {
+                    HourStepper("From", startHour) {
+                        startHour = it
+                        controller.quiet.startHour = it
+                    }
+                    HourStepper("To", endHour) {
+                        endHour = it
+                        controller.quiet.endHour = it
+                    }
+                }
+            }
             OrbitCard {
                 SectionTitle("Orbit's own notifications")
                 ToggleRow("Connected and disconnected", "A notice when the link to your PC starts or ends.", notifyConnection, {
@@ -344,4 +373,18 @@ private fun FeatureSwitch(title: String, helper: String, initial: Boolean, onCha
         on = it
         onChange(it)
     })
+}
+
+@Composable
+private fun HourStepper(label: String, hour: Int, onChange: (Int) -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text(label, modifier = Modifier.weight(1f))
+        SecondaryButton("-", { onChange((hour + 23) % 24) })
+        Text("%02d:00".format(hour))
+        SecondaryButton("+", { onChange((hour + 1) % 24) })
+    }
 }

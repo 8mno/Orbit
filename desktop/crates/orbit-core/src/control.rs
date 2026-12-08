@@ -53,11 +53,37 @@ pub struct ClipboardItem {
 
 /// A phone notification that was forwarded to this desktop.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct NotificationItem {
     pub app: String,
     pub title: String,
     pub body: String,
     pub at: u64,
+    /// The phone this came from; needed to answer it.
+    #[serde(default)]
+    pub device_id: String,
+    /// Set when the notification has a reply box on the phone (a chat message, for example).
+    #[serde(default)]
+    pub reply_id: Option<String>,
+}
+
+/// What the phone is playing, as last reported by the phone.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PhoneMediaStatus {
+    pub device_id: String,
+    pub title: String,
+    pub artist: String,
+    pub app: String,
+    pub playing: bool,
+}
+
+/// Hours of the day (0-23, local time) during which pop-ups are held back; may wrap past midnight.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QuietHours {
+    pub start: u8,
+    pub end: u8,
 }
 
 /// The PC screen being shown on the phone.
@@ -144,4 +170,12 @@ pub struct StatusReply {
     /// File transfers in progress right now.
     #[serde(default)]
     pub transfers: Vec<TransferProgress>,
+    /// What the phone is playing, if it reports that.
+    #[serde(default)]
+    pub media: Option<PhoneMediaStatus>,
+    /// Device id of the phone that is ringing because of "Find my phone".
+    #[serde(default)]
+    pub find_phone: Option<String>,
+    #[serde(default)]
+    pub quiet_hours: Option<QuietHours>,
 }

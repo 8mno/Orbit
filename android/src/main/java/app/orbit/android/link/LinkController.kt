@@ -20,6 +20,11 @@ import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.webkit.MimeTypeMap
 import app.orbit.android.ActivityNotifier
+import app.orbit.android.QuietMode
+import app.orbit.android.notifications.ReplyActions
+import app.orbit.android.phone.FindNotification
+import app.orbit.android.phone.FindPhone
+import app.orbit.android.phone.MediaMonitor
 import android.provider.OpenableColumns
 import app.orbit.android.core.Packet
 import app.orbit.android.core.Pairing
@@ -134,7 +139,9 @@ private sealed interface Command {
     data class SendRemoteInput(val body: JSONObject) : Command
     data class StartPcScreen(val maxSize: Int, val fps: Int, val kbps: Int) : Command
     data object StopPcScreen : Command
-    data class SendNotification(val packageName: String, val title: String, val text: String, val postedAt: Long) : Command
+    data class SendNotification(val packageName: String, val title: String, val text: String, val postedAt: Long, val replyId: String? = null) : Command
+    /** Any packet from the phone that carries a small JSON body. */
+    data class SendRaw(val type: String, val body: JSONObject) : Command
     data class FileSendFailed(val transferId: String, val message: String) : Command
     data class ConnectionLost(val message: String) : Command
 }
@@ -202,6 +209,8 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
                 if (connected && !wasConnected) {
                     if (notifyConnection) notifier.notify("Orbit connected", "Linked to ${(current as LinkState.Connected).peer.deviceName}", ActivityNotifier.CONNECTION_SLOT)
                     logActivity(ActivityKind.Connection, "Connected to ${current.peer.deviceName}")
+                    mediaMonitor.resend()
+                    flushQueuedShares()
                 } else if (!connected && wasConnected) {
                     if (notifyConnection) notifier.notify("Orbit disconnected", "Reconnecting automatically when the desktop is reachable", ActivityNotifier.CONNECTION_SLOT)
                     logActivity(ActivityKind.Connection, "Disconnected")
@@ -434,6 +443,75 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
         get() = prefs.getBoolean("hideNotificationContent", false)
         set(value) = prefs.edit().putBoolean("hideNotificationContent", value).apply()
 
+    var allowFindPhone: Boolean
+        get() = flag("allowFindPhone")
+        set(value) = setFlag("allowFindPhone", value)
+    var shareMedia: Boolean
+        get() = flag("shareMedia")
+        set(value) {
+            setFlag("shareMedia", value)
+            if (value) mediaMonitor.resend() else post(Command.SendRaw("orbit.media.state", JSONObject().put("title", "")))
+        }
+    var allowMediaControl: Boolean
+        get() = flag("allowMediaControl")
+        set(value) = setFlag("allowMediaControl", value)
+    var allowReplies: Boolean
+        get() = flag("allowReplies")
+        set(value) = setFlag("allowReplies", value)
+
+    val quiet = QuietMode(appContext)
+
+    private val mutableRinging = MutableStateFlow(false)
+    /** True while this phone rings because the PC asked to find it. */
+    val ringing: StateFlow<Boolean> = mutableRinging.asStateFlow()
+
+    private val findPhone = FindPhone(appContext) { isRinging ->
+        mutableRinging.value = isRinging
+        if (isRinging) FindNotification.show(appContext) else FindNotification.hide(appContext)
+        post(Command.SendRaw("orbit.find.state", JSONObject().put("ringing", isRinging)))
+    }
+
+    fun stopRinging() = findPhone.stop()
+
+    val mediaMonitor = MediaMonitor(appContext) { info ->
+        if (shareMedia) {
+            post(Command.SendRaw("orbit.media.state", JSONObject()
+                .put("title", info?.title.orEmpty())
+                .put("artist", info?.artist.orEmpty())
+                .put("app", info?.app.orEmpty())
+                .put("playing", info?.playing ?: false)))
+        }
+    }
+
+    private val queuedShares = ArrayList<Uri>()
+    private val mutableShareNotice = MutableStateFlow<String?>(null)
+    /** Progress line for files that came in through the Android share sheet. */
+    val shareNotice: StateFlow<String?> = mutableShareNotice.asStateFlow()
+    private val mutableOpenFiles = MutableStateFlow(false)
+    val openFilesRequest: StateFlow<Boolean> = mutableOpenFiles.asStateFlow()
+    fun consumeOpenFilesRequest() { mutableOpenFiles.value = false }
+
+    /** Files from the share sheet: sent now when connected, otherwise sent as soon as the PC connects. */
+    fun shareFiles(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        val count = if (uris.size == 1) "1 file" else "${uris.size} files"
+        if (mutableState.value is LinkState.Connected) {
+            uris.forEach(::sendFile)
+            mutableShareNotice.value = "Sending $count to your PC."
+        } else {
+            synchronized(queuedShares) { queuedShares.addAll(uris) }
+            mutableShareNotice.value = "Your PC is not connected. $count will be sent when it connects; keep Orbit open until then."
+        }
+        mutableOpenFiles.value = true
+    }
+
+    private fun flushQueuedShares() {
+        val pending = synchronized(queuedShares) { queuedShares.toList().also { queuedShares.clear() } }
+        if (pending.isEmpty()) return
+        pending.forEach(::sendFile)
+        mutableShareNotice.value = "Sending ${if (pending.size == 1) "1 file" else "${pending.size} files"} to your PC."
+    }
+
     var startOnBoot: Boolean
         get() = prefs.getBoolean("startOnBoot", true)
         set(value) = prefs.edit().putBoolean("startOnBoot", value).apply()
@@ -592,14 +670,14 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
 
     fun sendRemoteKey(key: String) =
         post(Command.SendRemoteInput(JSONObject().put("action", "key").put("key", key)))
-    fun sendNotification(packageName: String, title: String, text: String, postedAt: Long) {
+    fun sendNotification(packageName: String, title: String, text: String, postedAt: Long, replyId: String? = null) {
         if (!forwardNotifications) return
         rememberNotificationApp(packageName)
         if (packageName in blockedNotificationApps()) return
         if (hideNotificationContent) {
             post(Command.SendNotification(packageName, "New notification", "", postedAt))
         } else {
-            post(Command.SendNotification(packageName, title, text, postedAt))
+            post(Command.SendNotification(packageName, title, text, postedAt, replyId))
         }
     }
 
@@ -912,6 +990,12 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
                                     storageFreeBytes = free,
                                     updatedAt = packet.body.optLong("updatedAt"),
                                 )
+                            }
+                            "orbit.find.start" -> if (allowFindPhone) findPhone.start()
+                            "orbit.find.stop" -> findPhone.stop()
+                            "orbit.media.command" -> if (allowMediaControl) mediaMonitor.command(packet.body.optString("action"))
+                            "orbit.notification.reply" -> if (allowReplies) {
+                                ReplyActions.reply(appContext, packet.body.optString("replyId"), packet.body.optString("text").take(2048))
                             }
                             "orbit.remote.command" -> {
                                 val now = System.currentTimeMillis()
@@ -1342,8 +1426,13 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
                                     .put("packageName", packageName)
                                     .put("title", title)
                                     .put("text", text)
-                                    .put("postedAt", event.command.postedAt)))
+                                    .put("postedAt", event.command.postedAt)
+                                    .apply { event.command.replyId?.let { put("replyId", it) } }))
                             }
+                        }
+
+                        is Command.SendRaw -> if (mutableState.value is LinkState.Connected) {
+                            send(Packet.create(event.command.type, event.command.body))
                         }
 
                         is Command.SendRemoteInput -> if (mutableState.value is LinkState.Connected) {

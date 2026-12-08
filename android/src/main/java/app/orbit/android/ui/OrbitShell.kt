@@ -83,6 +83,13 @@ fun OrbitShell(controller: LinkController) {
     }
     val sharedText by controller.sharedText.collectAsState()
     LaunchedEffect(sharedText) { if (sharedText != null) page = "share" }
+    val openFiles by controller.openFilesRequest.collectAsState()
+    LaunchedEffect(openFiles) {
+        if (openFiles) {
+            page = "files"
+            controller.consumeOpenFilesRequest()
+        }
+    }
     var setup by remember { mutableStateOf(readSetupStatus(context, controller.trust.all().isNotEmpty())) }
     LaunchedEffect(Unit) {
         // Permissions are granted on other screens, so check again while this one is open.

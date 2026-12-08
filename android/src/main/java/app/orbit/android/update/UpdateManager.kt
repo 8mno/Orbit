@@ -68,7 +68,7 @@ class UpdateManager(context: Context, private val scope: CoroutineScope) {
     }
 
     private fun announce(info: UpdateInfo) {
-        if (!notify || prefs.getString("notifiedUpdate", "") == info.version) return
+        if (!notify || app.orbit.android.QuietMode(appContext).isQuiet() || prefs.getString("notifiedUpdate", "") == info.version) return
         if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(appContext, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) return

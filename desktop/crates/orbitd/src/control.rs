@@ -29,7 +29,7 @@ pub async fn handle_control(state: Arc<State>, mut stream: UnixStream) -> Result
                             .unwrap_or("file")
                             .to_string();
                         state.log_activity("sent", format!("Sent {name}"));
-                        if state.features.enabled("popupFiles") {
+                        if state.features.popup_allowed("popupFiles") {
                             tokio::spawn(crate::notification::notify_local(
                                 "File sent".to_string(),
                                 format!("{name} reached your phone"),
@@ -188,6 +188,69 @@ pub async fn handle_control(state: Arc<State>, mut stream: UnixStream) -> Result
                 }
             }
             _ => error("usage: feature <name> <on|off>"),
+        }
+    } else if let Some(arguments) = command.strip_prefix("find-phone ") {
+        match arguments.split_whitespace().collect::<Vec<_>>().as_slice() {
+            [device_id, action @ ("start" | "stop")] => {
+                let packet = Packet::new(&format!("orbit.find.{action}"), json!({}));
+                match state.send_to_device(device_id, packet).await {
+                    Ok(()) => ok(),
+                    Err(message) => error(&message),
+                }
+            }
+            _ => error("usage: find-phone <device-id> <start|stop>"),
+        }
+    } else if let Some(arguments) = command.strip_prefix("media ") {
+        match arguments.split_whitespace().collect::<Vec<_>>().as_slice() {
+            [device_id, action @ ("play" | "pause" | "playpause" | "next" | "previous")] => {
+                let packet = Packet::new("orbit.media.command", json!({ "action": action }));
+                match state.send_to_device(device_id, packet).await {
+                    Ok(()) => ok(),
+                    Err(message) => error(&message),
+                }
+            }
+            _ => error("usage: media <device-id> <play|pause|playpause|next|previous>"),
+        }
+    } else if let Some(arguments) = command.strip_prefix("reply ") {
+        // Tab-separated so that the message may contain spaces.
+        let mut parts = arguments.splitn(3, '\t');
+        let device_id = parts.next().unwrap_or("");
+        let reply_id = parts.next().unwrap_or("");
+        let text = parts.next().unwrap_or("");
+        if device_id.is_empty()
+            || reply_id.is_empty()
+            || reply_id.len() > 64
+            || text.is_empty()
+            || text.len() > 2 * 1024
+            || text.chars().any(char::is_control)
+        {
+            error("usage: reply <device-id><TAB><reply id><TAB><message>")
+        } else {
+            let packet = Packet::new(
+                "orbit.notification.reply",
+                json!({ "replyId": reply_id, "text": text }),
+            );
+            match state.send_to_device(device_id, packet).await {
+                Ok(()) => ok(),
+                Err(message) => error(&message),
+            }
+        }
+    } else if let Some(arguments) = command.strip_prefix("quiet-hours ") {
+        let parts: Vec<&str> = arguments.split_whitespace().collect();
+        let hours = match parts.as_slice() {
+            ["off"] => Ok(None),
+            [start, end] => match (start.parse::<u8>(), end.parse::<u8>()) {
+                (Ok(start), Ok(end)) => Ok(Some(orbit_core::QuietHours { start, end })),
+                _ => Err("hours must be numbers from 0 to 23"),
+            },
+            _ => Err("usage: quiet-hours <start> <end> | off"),
+        };
+        match hours {
+            Ok(hours) => match state.features.set_quiet_hours(hours) {
+                Ok(()) => ok(),
+                Err(message) => error(&message),
+            },
+            Err(message) => error(message),
         }
     } else if let Some(arguments) = command.strip_prefix("mirror-start ") {
         // `mirror-start <device id> <max size px> <fps> <kbps>`
