@@ -35,7 +35,10 @@ fun TransferScreen(controller: LinkController, state: LinkState, nav: Nav, onSen
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var autoAccept by remember { mutableStateOf(controller.autoAcceptFiles) }
 
+    val shareNotice by controller.shareNotice.collectAsState()
+
     ScreenHeader("File Transfer", nav.back)
+    shareNotice?.let { OrbitCard { Muted(it) } }
     if (!connected) ErrorBanner("Connect to your PC to transfer files.", "Find devices", { nav.goTab(OrbitTab.Devices) }, warning = true)
     SegmentedTabs(listOf("Send", "Receive", "History"), tab) { tab = it }
 

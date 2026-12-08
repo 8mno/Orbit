@@ -59,7 +59,7 @@ where
             "connection",
             format!("Connected to {}", paired_name(state, &device_id)),
         );
-        if state.features.enabled("popupConnection") {
+        if state.features.popup_allowed("popupConnection") {
             tokio::spawn(crate::notification::notify_local(
                 "Orbit connected".to_string(),
                 format!("Linked to {}", paired_name(state, &device_id)),
@@ -213,10 +213,26 @@ where
                     let title = packet.body["title"].as_str().unwrap_or("");
                     let body = packet.body["text"].as_str().unwrap_or("");
                     if package_name.len() <= 256 && title.len() <= 512 && body.len() <= 8 * 1024 {
-                        state.record_notification(package_name, title, body);
+                        let reply_id = packet.body["replyId"]
+                            .as_str()
+                            .filter(|id| {
+                                !id.is_empty()
+                                    && id.len() <= 64
+                                    && id.bytes().all(|b| {
+                                        b.is_ascii_alphanumeric() || b == b'-' || b == b'_'
+                                    })
+                            })
+                            .map(str::to_string);
+                        state.record_notification_from(
+                            &device_id,
+                            package_name,
+                            title,
+                            body,
+                            reply_id,
+                        );
                     }
                     let result = if state.features.enabled("notificationsFromPhone") {
-                        if state.features.enabled("popupPhoneNotifications") {
+                        if state.features.popup_allowed("popupPhoneNotifications") {
                             crate::notification::show(package_name, title, body).await
                         } else {
                             Ok(())
@@ -285,6 +301,15 @@ where
                     if action == crate::mirror::FrameAction::RequestKeyframe {
                         send(stream, &Packet::new("orbit.mirror.keyframe", json!({}))).await?;
                     }
+                }
+                "orbit.find.state" if trusted => {
+                    state.phone.set_ringing(
+                        &device_id,
+                        packet.body["ringing"].as_bool().unwrap_or(false),
+                    );
+                }
+                "orbit.media.state" if trusted => {
+                    state.phone.set_media(&device_id, &packet.body);
                 }
                 "orbit.device.photo" if trusted => {
                     if let Err(error) = crate::photo::save_peer(&device_id, &packet.body) {
@@ -446,7 +471,7 @@ where
                                     path.file_name().and_then(|v| v.to_str()).unwrap_or("file")
                                 ),
                             );
-                            if state.features.enabled("popupFiles") {
+                            if state.features.popup_allowed("popupFiles") {
                                 tokio::spawn(crate::notification::notify_local(
                                     "File received".to_string(),
                                     format!(
@@ -540,12 +565,13 @@ impl Drop for ConnectionGuard {
             self.state.cancel_transfers_for_device(&self.device_id);
             self.state.mirror.device_gone(&self.device_id);
             self.state.screen.device_gone(&self.device_id);
+            self.state.phone.device_gone(&self.device_id);
             if self.state.is_trusted_device(&self.device_id) {
                 self.state.log_activity(
                     "connection",
                     format!("{} disconnected", paired_name(&self.state, &self.device_id)),
                 );
-                if self.state.features.enabled("popupConnection") {
+                if self.state.features.popup_allowed("popupConnection") {
                     tokio::spawn(crate::notification::notify_local(
                         "Orbit disconnected".to_string(),
                         format!(

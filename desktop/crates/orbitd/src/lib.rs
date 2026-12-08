@@ -7,6 +7,7 @@ pub mod features;
 pub mod mirror;
 pub mod notification;
 pub mod peer;
+pub mod phone;
 pub mod photo;
 pub mod remote_input;
 pub mod screen;

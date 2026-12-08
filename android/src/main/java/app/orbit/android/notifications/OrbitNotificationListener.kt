@@ -1,6 +1,7 @@
 package app.orbit.android.notifications
 
 import android.app.Notification
+import android.content.ComponentName
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import app.orbit.android.OrbitApp
@@ -29,16 +30,28 @@ class OrbitNotificationListener : NotificationListenerService() {
             }
         }
         if (repeated) return
-        (application as? OrbitApp)?.controller?.sendNotification(
+        val controller = (application as? OrbitApp)?.controller ?: return
+        val replyId = if (controller.allowReplies) ReplyActions.register(sbn.key, sbn.notification) else null
+        controller.sendNotification(
             packageName = sbn.packageName,
             title = title,
             text = text,
             postedAt = sbn.postTime,
+            replyId = replyId,
         )
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification) {
         synchronized(forwarded) { forwarded.remove(sbn.key) }
+        ReplyActions.forget(sbn.key)
+    }
+
+    override fun onListenerConnected() {
+        (application as? OrbitApp)?.controller?.mediaMonitor?.start(ComponentName(this, OrbitNotificationListener::class.java))
+    }
+
+    override fun onListenerDisconnected() {
+        (application as? OrbitApp)?.controller?.mediaMonitor?.stop()
     }
 
     private companion object {

@@ -39,6 +39,7 @@ pub struct State {
     pub mirror: crate::mirror::MirrorHub,
     pub screen: crate::screen::ScreenShare,
     pub features: crate::features::FeatureStore,
+    pub phone: crate::phone::PhoneHub,
     clipboard_history: Mutex<VecDeque<ClipboardItem>>,
     notifications: Mutex<VecDeque<NotificationItem>>,
 }
@@ -66,6 +67,7 @@ impl State {
             progress: Mutex::new(HashMap::new()),
             mirror: crate::mirror::MirrorHub::default(),
             screen: crate::screen::ScreenShare::default(),
+            phone: crate::phone::PhoneHub::default(),
             features: crate::features::FeatureStore::load(
                 orbit_core::paths::config_dir().join("features.json"),
             ),
@@ -158,6 +160,7 @@ impl State {
         if removed {
             trust.save()?;
             self.device_status.lock().unwrap().remove(device_id);
+            self.phone.device_gone(device_id);
             // Stop routing packets to the device; its session ends at the next trust check.
             self.connections.lock().unwrap().remove(device_id);
         }
@@ -318,6 +321,9 @@ impl State {
             screen_share: self.screen.status(),
             features: self.features.all(),
             transfers: self.transfers_in_progress(),
+            media: self.phone.media(),
+            find_phone: self.phone.ringing(),
+            quiet_hours: self.features.quiet_hours(),
         }
     }
 
@@ -345,6 +351,18 @@ impl State {
 
     /// Remembers a forwarded phone notification (newest first, 30 kept).
     pub fn record_notification(&self, app: &str, title: &str, body: &str) {
+        self.record_notification_from("", app, title, body, None);
+    }
+
+    /// Like [`State::record_notification`], remembering the phone and the id its reply box answers to.
+    pub fn record_notification_from(
+        &self,
+        device_id: &str,
+        app: &str,
+        title: &str,
+        body: &str,
+        reply_id: Option<String>,
+    ) {
         if !self.features.enabled("keepHistory") {
             return;
         }
@@ -354,6 +372,8 @@ impl State {
             title: title.to_string(),
             body: body.to_string(),
             at: now_secs(),
+            device_id: device_id.to_string(),
+            reply_id,
         });
         list.truncate(30);
     }

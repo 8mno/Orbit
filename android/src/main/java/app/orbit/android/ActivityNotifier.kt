@@ -14,6 +14,7 @@ import androidx.core.content.ContextCompat
 
 /** Short-lived notifications about connection and file events (the foreground service has its own). */
 class ActivityNotifier(private val context: Context) {
+    private val quiet = QuietMode(context)
     private var nextId = FIRST_ID
 
     init {
@@ -25,6 +26,7 @@ class ActivityNotifier(private val context: Context) {
 
     /** Posts [text]; [replaceKey] events (like "connected") reuse one slot instead of stacking. */
     fun notify(title: String, text: String, replaceKey: Int? = null, link: String? = null) {
+        if (quiet.isQuiet()) return
         if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) return

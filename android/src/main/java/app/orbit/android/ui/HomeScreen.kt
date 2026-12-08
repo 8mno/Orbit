@@ -54,6 +54,8 @@ fun HomeScreen(
     val ownPhoto = remember(version) { controller.photos.own() }
     val connected = state as? LinkState.Connected
     val battery = rememberBattery()
+    val ringing by controller.ringing.collectAsState()
+    if (ringing) ErrorBanner("Your PC is making this phone ring.", "Stop", { controller.stopRinging() }, warning = true)
     var showAll by rememberSaveable { mutableStateOf(false) }
 
     val update by updates.available.collectAsState()

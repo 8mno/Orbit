@@ -68,21 +68,12 @@ class MainActivity : ComponentActivity() {
         when (intent.action) {
             Intent.ACTION_SEND -> {
                 val stream = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
-                if (stream != null) sendFiles(listOf(stream)) else controller.offerSharedText(intent.getStringExtra(Intent.EXTRA_TEXT))
+                if (stream != null) controller.shareFiles(listOf(stream)) else controller.offerSharedText(intent.getStringExtra(Intent.EXTRA_TEXT))
             }
             Intent.ACTION_SEND_MULTIPLE -> {
                 val streams = IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
-                if (!streams.isNullOrEmpty()) sendFiles(streams)
+                if (!streams.isNullOrEmpty()) controller.shareFiles(streams)
             }
-        }
-    }
-
-    private fun sendFiles(uris: List<Uri>) {
-        val controller = (application as OrbitApp).controller
-        if (controller.state.value is LinkState.Connected) {
-            uris.forEach(controller::sendFile)
-        } else {
-            controller.offerSharedText(null)
         }
     }
 }

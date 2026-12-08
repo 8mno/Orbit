@@ -81,6 +81,7 @@ async fn run() -> Result<(), BoxError> {
     let acceptor = TlsAcceptor::from(tls::server_config(&identity)?);
 
     let state = Arc::new(State::new(identity, device_name(), port, trust));
+    tokio::spawn(orbitd::features::keep_timezone_fresh(state.clone()));
     let mut mdns = Mdns::default();
     let mut mdns_tick = tokio::time::interval(Duration::from_secs(15));
 

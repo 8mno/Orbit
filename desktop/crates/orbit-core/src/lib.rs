@@ -9,7 +9,7 @@ mod reader;
 
 pub use control::{
     ActivityItem, ClipboardItem, DeviceStatus, MirrorStatus, NotificationItem, PairedDevice,
-    PendingPairing, ScreenShareStatus, StatusReply, TransferProgress,
+    PendingPairing, PhoneMediaStatus, QuietHours, ScreenShareStatus, StatusReply, TransferProgress,
 };
 pub use packet::{
     has_payload, Error, Packet, DATA_PACKET, MAX_PAYLOAD_SIZE, MIRROR_FRAME, PROTOCOL_VERSION,
