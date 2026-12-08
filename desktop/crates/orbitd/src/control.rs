@@ -29,10 +29,12 @@ pub async fn handle_control(state: Arc<State>, mut stream: UnixStream) -> Result
                             .unwrap_or("file")
                             .to_string();
                         state.log_activity("sent", format!("Sent {name}"));
-                        tokio::spawn(crate::notification::notify_local(
-                            "File sent".to_string(),
-                            format!("{name} reached your phone"),
-                        ));
+                        if state.features.enabled("popupFiles") {
+                            tokio::spawn(crate::notification::notify_local(
+                                "File sent".to_string(),
+                                format!("{name} reached your phone"),
+                            ));
+                        }
                         ok()
                     }
                     Err(message) => {

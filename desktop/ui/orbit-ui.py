@@ -457,6 +457,7 @@ DEFAULT_SETTINGS = {
     "launchOnStartup": True,
     "minimizeToTray": True,
     "autoUpdateCheck": True,
+    "notifyUpdates": True,
     "activityClearedAt": 0,
 }
 
@@ -1158,6 +1159,8 @@ class OrbitWindow(Gtk.Window):
 
     def notify_update(self, latest):
         """Shows a desktop notification once per new version, even while the window is hidden."""
+        if not self.settings["notifyUpdates"]:
+            return
         marker = config_dir() / "update-notified"
         try:
             if marker.read_text().strip() == latest["version"]:
@@ -1779,14 +1782,40 @@ class OrbitWindow(Gtk.Window):
     def sync_features(self, features):
         self.syncing_features = True
         try:
-            for name, switch in self.feature_switches.items():
+            for name, switch in getattr(self, "feature_switches", {}).items():
                 if name in features and switch.get_active() != bool(features[name]):
                     switch.set_active(bool(features[name]))
         finally:
             self.syncing_features = False
 
+    NOTIFICATION_SWITCHES = [
+        ("popupPhoneNotifications", "Phone notifications", "Show each phone notification as a desktop pop-up. They still appear in the list in Orbit."),
+        ("popupFiles", "Files sent and received", "Pop up when a file reaches this computer or your phone."),
+        ("popupText", "Text and links from the phone", "Pop up when the phone shares text or a link."),
+        ("popupConnection", "Phone connected or disconnected", "Pop up when the link to your phone starts or ends."),
+    ]
+
     def settings_notifications(self, body):
-        body.pack_start(label("Phone notifications and transfer messages are shown as desktop notifications. Install libnotify-bin (notify-send) if they do not appear.", "muted", wrap=True), False, False, 0)
+        body.pack_start(label("Choose which events show a desktop pop-up. Pairing requests and the notice that your phone is viewing this screen always show. Install libnotify-bin (notify-send) if pop-ups do not appear.", "muted", wrap=True), False, False, 0)
+        if not hasattr(self, "feature_switches"):
+            self.feature_switches = {}
+            self.syncing_features = False
+        for name, title, helper in self.NOTIFICATION_SWITCHES:
+            row, switch = toggle_row(title, helper, True, lambda active, n=name: self.set_feature(n, active))
+            self.feature_switches[name] = switch
+            body.pack_start(row, False, False, 0)
+        row, _s = toggle_row("Update available", "Pop up once when a new version of Orbit is ready.", self.settings["notifyUpdates"], lambda v: self.setting_changed("notifyUpdates", v))
+        body.pack_start(row, False, False, 0)
+        test = push_button("Send a test pop-up", self.send_test_popup)
+        test.set_halign(Gtk.Align.START)
+        body.pack_start(test, False, False, 0)
+
+    def send_test_popup(self, _button):
+        try:
+            subprocess.Popen(["notify-send", "-a", "Orbit", "-i", "orbit", "Orbit", "Pop-ups are working."],
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except OSError:
+            self.show_error("notify-send is not installed. Install libnotify-bin.")
 
     def settings_privacy(self, body):
         body.pack_start(value_row("Network scope", "Local network only. TLS 1.3, no accounts, no cloud, no analytics.", False), False, False, 0)

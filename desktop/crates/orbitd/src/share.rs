@@ -34,7 +34,9 @@ pub async fn receive(state: &State, text: &str) -> Result<(), String> {
     } else {
         preview
     };
-    notify_local(title.to_string(), body).await;
+    if state.features.enabled("popupText") {
+        notify_local(title.to_string(), body).await;
+    }
     state.log_activity(
         "received",
         if link {

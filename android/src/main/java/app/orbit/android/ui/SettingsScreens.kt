@@ -2,6 +2,8 @@ package app.orbit.android.ui
 
 import android.Manifest
 import android.content.Intent
+import android.net.Uri
+import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -50,7 +52,7 @@ fun SettingsHomeScreen(nav: Nav) {
         NavRow("General", "Device name", Icons.Filled.SettingsIcon, { nav.open("settings/general") })
         NavRow("Features", "Turn off what you do not use", Icons.Filled.Check, { nav.open("settings/features") })
         NavRow("Files", "Where received files go", Icons.Filled.Send, { nav.open("settings/files") })
-        NavRow("Notifications", "Mirroring and Orbit's messages", Icons.Filled.Notifications, { nav.open("settings/notifications") })
+        NavRow("Notifications", "Choose which alerts Orbit shows", Icons.Filled.Notifications, { nav.open("settings/notifications") })
         NavRow("Permissions", "What Orbit needs to keep connected", Icons.Filled.Check, { nav.open("settings/permissions") })
         NavRow("Privacy", "Network scope, forget devices", Icons.Filled.Lock, { nav.open("settings/privacy") })
         NavRow("Updates", "Version and automatic checks", Icons.Filled.Refresh, { nav.open("settings/updates") })
@@ -156,6 +158,47 @@ fun SettingsPageScreen(id: String, controller: LinkController, setup: SetupStatu
         }
         "notifications" -> {
             ScreenHeader("Notifications", nav.back)
+            val updates = (context.applicationContext as app.orbit.android.OrbitApp).updates
+            var notifyConnection by remember { mutableStateOf(controller.notifyConnection) }
+            var notifyFiles by remember { mutableStateOf(controller.notifyFiles) }
+            var notifyText by remember { mutableStateOf(controller.notifyText) }
+            var notifyUpdates by remember { mutableStateOf(updates.notify) }
+            var hideContent by remember { mutableStateOf(controller.hideNotificationContent) }
+            OrbitCard {
+                SectionTitle("Orbit's own notifications")
+                ToggleRow("Connected and disconnected", "A notice when the link to your PC starts or ends.", notifyConnection, {
+                    notifyConnection = it
+                    controller.notifyConnection = it
+                })
+                ToggleRow("Files sent and received", "Failed transfers always notify you.", notifyFiles, {
+                    notifyFiles = it
+                    controller.notifyFiles = it
+                })
+                ToggleRow("Text and links from the PC", "Shown when your PC shares text or a link.", notifyText, {
+                    notifyText = it
+                    controller.notifyText = it
+                })
+                ToggleRow("Update available", "A notice when a new version of Orbit is ready.", notifyUpdates, {
+                    notifyUpdates = it
+                    updates.notify = it
+                })
+                SecondaryButton("Android notification settings", {
+                    val intent = if (Build.VERSION.SDK_INT >= 26) {
+                        Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                    } else {
+                        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))
+                    }
+                    context.startActivity(intent)
+                })
+                Muted("The \"Orbit is running\" notice keeps the connection alive and cannot be removed. On Android 8 and later you can hide it from the Android settings above.")
+            }
+            OrbitCard {
+                SectionTitle("Phone notifications on your PC")
+                ToggleRow("Hide notification content", "Your PC only learns that a notification arrived, not what it says. Useful for private messages.", hideContent, {
+                    hideContent = it
+                    controller.hideNotificationContent = it
+                })
+            }
             OrbitCard {
                 SetupRow(setup.notificationAccess, "Send phone notifications to your PC", "Open") {
                     context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))

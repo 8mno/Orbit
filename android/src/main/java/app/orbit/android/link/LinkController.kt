@@ -200,10 +200,10 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
             state.collect { current ->
                 val connected = current is LinkState.Connected
                 if (connected && !wasConnected) {
-                    notifier.notify("Orbit connected", "Linked to ${(current as LinkState.Connected).peer.deviceName}", ActivityNotifier.CONNECTION_SLOT)
+                    if (notifyConnection) notifier.notify("Orbit connected", "Linked to ${(current as LinkState.Connected).peer.deviceName}", ActivityNotifier.CONNECTION_SLOT)
                     logActivity(ActivityKind.Connection, "Connected to ${current.peer.deviceName}")
                 } else if (!connected && wasConnected) {
-                    notifier.notify("Orbit disconnected", "Reconnecting automatically when the desktop is reachable", ActivityNotifier.CONNECTION_SLOT)
+                    if (notifyConnection) notifier.notify("Orbit disconnected", "Reconnecting automatically when the desktop is reachable", ActivityNotifier.CONNECTION_SLOT)
                     logActivity(ActivityKind.Connection, "Disconnected")
                 }
                 wasConnected = connected
@@ -419,6 +419,21 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
         get() = flag("allowRemoteControl")
         set(value) = setFlag("allowRemoteControl", value)
 
+    var notifyConnection: Boolean
+        get() = flag("notifyConnection")
+        set(value) = setFlag("notifyConnection", value)
+    var notifyFiles: Boolean
+        get() = flag("notifyFiles")
+        set(value) = setFlag("notifyFiles", value)
+    var notifyText: Boolean
+        get() = flag("notifyText")
+        set(value) = setFlag("notifyText", value)
+
+    /** When on, the PC is told that a notification arrived but not what it says. */
+    var hideNotificationContent: Boolean
+        get() = prefs.getBoolean("hideNotificationContent", false)
+        set(value) = prefs.edit().putBoolean("hideNotificationContent", value).apply()
+
     var startOnBoot: Boolean
         get() = prefs.getBoolean("startOnBoot", true)
         set(value) = prefs.edit().putBoolean("startOnBoot", value).apply()
@@ -581,7 +596,11 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
         if (!forwardNotifications) return
         rememberNotificationApp(packageName)
         if (packageName in blockedNotificationApps()) return
-        post(Command.SendNotification(packageName, title, text, postedAt))
+        if (hideNotificationContent) {
+            post(Command.SendNotification(packageName, "New notification", "", postedAt))
+        } else {
+            post(Command.SendNotification(packageName, title, text, postedAt))
+        }
     }
 
     /** Apps that posted a notification since Orbit started tracking, for the per-app filter. */
@@ -988,7 +1007,7 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
                                     val link = text.trim().takeIf {
                                         (it.startsWith("https://") || it.startsWith("http://")) && it.none(Char::isWhitespace)
                                     }
-                                    notifier.notify(
+                                    if (notifyText) notifier.notify(
                                         if (link != null) "Link from $peerName" else "Text from $peerName",
                                         if (link != null) "Tap to open. Also copied to the clipboard." else text.take(200),
                                         link = link,
@@ -1110,9 +1129,9 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
                                         if (ok) ActivityKind.FileReceived else ActivityKind.Failure,
                                         if (ok) "Received ${active.offer.name}" else "Could not verify ${active.offer.name}",
                                     )
-                                    notifier.notify(
+                                    if (notifyFiles || !ok) notifier.notify(
                                         if (ok) "File received" else "File transfer failed",
-                                        if (ok) "${active.offer.name} is in Downloads/Orbit" else "Could not verify ${active.offer.name}",
+                                        if (ok) "${active.offer.name} is in ${receiveFolderLabel()}" else "Could not verify ${active.offer.name}",
                                     )
 
                                     send(Packet.create("orbit.file.result", JSONObject()
@@ -1188,7 +1207,7 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
                                         if (failed) ActivityKind.Failure else ActivityKind.FileSent,
                                         if (failed) "Could not send ${outgoing.name}" else "Sent ${outgoing.name}",
                                     )
-                                    notifier.notify(
+                                    if (notifyFiles || failed) notifier.notify(
                                         if (failed) "File transfer failed" else "File sent",
                                         if (failed) "${outgoing.name}: $reason" else "${outgoing.name} reached your desktop",
                                     )
