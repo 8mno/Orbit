@@ -39,6 +39,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import app.orbit.android.link.Identity
 import app.orbit.android.link.LinkController
+import app.orbit.android.link.receiveFolderLabel
 import app.orbit.android.ui.theme.OrbitColors
 
 /** Settings index (docs/UI_SPEC.md 3.10). */
@@ -146,7 +147,7 @@ fun SettingsPageScreen(id: String, controller: LinkController, setup: SetupStatu
             ScreenHeader("Files", nav.back)
             var autoAccept by remember { mutableStateOf(controller.autoAcceptFiles) }
             OrbitCard {
-                LabeledValue("Received files are saved to", "Downloads/Orbit")
+                LabeledValue("Received files are saved to", receiveFolderLabel())
                 ToggleRow("Accept files automatically", "Files from your paired PC are saved without asking.", autoAccept, {
                     autoAccept = it
                     controller.autoAcceptFiles = it

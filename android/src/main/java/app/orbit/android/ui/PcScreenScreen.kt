@@ -86,28 +86,32 @@ fun PcScreenScreen(controller: LinkController, state: LinkState, nav: Nav) {
         else -> OrbitCard { Muted("Waiting for the PC to start sharing its screen…") }
     }
 
+    var keyTab by rememberSaveable { mutableStateOf(0) }
     OrbitCard {
-        SectionTitle("Keyboard and scrolling")
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            SecondaryButton("Scroll up", { controller.sendRemoteScroll("up", 3) }, connected)
-            SecondaryButton("Scroll down", { controller.sendRemoteScroll("down", 3) }, connected)
+        SegmentedTabs(listOf("Keys", "Shortcuts", "Media"), keyTab) { keyTab = it }
+        when (keyTab) {
+            0 -> {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SecondaryButton("Scroll up", { controller.sendRemoteScroll("up", 3) }, connected, Modifier.weight(1f))
+                    SecondaryButton("Scroll down", { controller.sendRemoteScroll("down", 3) }, connected, Modifier.weight(1f))
+                    SecondaryButton("Double click", { controller.sendRemoteDoubleClick() }, connected, Modifier.weight(1f))
+                }
+                NavigationKeyGrid(controller, connected)
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it.take(512) },
+                    label = { Text("Type on PC") },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                )
+                SecondaryButton("Send text", {
+                    controller.sendRemoteText(text)
+                    text = ""
+                }, connected && text.isNotEmpty(), Modifier.fillMaxWidth())
+            }
+            1 -> ShortcutKeyGrid(controller, connected)
+            else -> MediaKeyGrid(controller, connected)
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            SecondaryButton("Enter", { controller.sendRemoteKey("Return") }, connected)
-            SecondaryButton("Esc", { controller.sendRemoteKey("Escape") }, connected)
-            SecondaryButton("Backspace", { controller.sendRemoteKey("BackSpace") }, connected)
-        }
-        OutlinedTextField(
-            value = text,
-            onValueChange = { text = it.take(512) },
-            label = { Text("Type on PC") },
-            modifier = Modifier.fillMaxWidth(),
-            singleLine = true,
-        )
-        SecondaryButton("Send text", {
-            controller.sendRemoteText(text)
-            text = ""
-        }, connected && text.isNotEmpty())
     }
     SecondaryButton("Stop", {
         controller.stopPcScreen()

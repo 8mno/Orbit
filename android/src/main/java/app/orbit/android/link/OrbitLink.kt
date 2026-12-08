@@ -11,6 +11,8 @@ import java.security.Principal
 import java.security.PrivateKey
 import java.security.cert.X509Certificate
 import javax.net.ssl.KeyManager
+import android.os.Build
+import org.conscrypt.Conscrypt
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.TrustManager
@@ -41,7 +43,12 @@ object OrbitLink {
 
     /** Connects, completes the handshake and reads the desktop's `orbit.identity` packet. */
     fun connect(identity: Identity, host: String, port: Int): OrbitSession {
-        val context = SSLContext.getInstance("TLSv1.3")
+        // Unit tests on a plain JVM report SDK_INT 0 and use the JVM's own TLS.
+        val context = if (Build.VERSION.SDK_INT in 1..28) {
+            SSLContext.getInstance("TLSv1.3", Conscrypt.newProvider())
+        } else {
+            SSLContext.getInstance("TLSv1.3")
+        }
         context.init(
             arrayOf<KeyManager>(IdentityKeyManager(identity)),
             arrayOf<TrustManager>(AcceptAnyServer),

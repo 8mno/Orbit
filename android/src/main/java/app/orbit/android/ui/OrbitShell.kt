@@ -41,6 +41,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.graphics.vector.ImageVector
 import app.orbit.android.link.LinkController
+import app.orbit.android.link.receiveFolderLabel
 import app.orbit.android.link.LinkState
 import app.orbit.android.ui.theme.OrbitColors
 import kotlinx.coroutines.delay
@@ -180,7 +181,7 @@ fun OrbitShell(controller: LinkController) {
     incomingOffer?.takeIf { !controller.autoAcceptFiles }?.let { offer ->
         ConfirmDialog(
             title = "Incoming file",
-            body = "${offer.name} (${formatBytes(offer.size)}) from your PC. It is saved to Downloads/Orbit and checked with SHA-256.",
+            body = "${offer.name} (${formatBytes(offer.size)}) from your PC. It is saved to ${receiveFolderLabel()} and checked with SHA-256.",
             confirmLabel = "Accept",
             dismissLabel = "Decline",
             onConfirm = { controller.acceptIncomingFileToDownloads() },
