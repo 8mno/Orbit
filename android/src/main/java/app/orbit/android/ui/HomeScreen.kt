@@ -9,7 +9,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Create
 import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Share
@@ -54,14 +56,8 @@ fun HomeScreen(
     val ownPhoto = remember(version) { controller.photos.own() }
     val connected = state as? LinkState.Connected
     val battery = rememberBattery()
-    val ringing by controller.ringing.collectAsState()
-    if (ringing) ErrorBanner("Your PC is making this phone ring.", "Stop", { controller.stopRinging() }, warning = true)
     var showAll by rememberSaveable { mutableStateOf(false) }
 
-    val update by updates.available.collectAsState()
-    update?.let {
-        ErrorBanner("Orbit ${it.version} is available.", "Update", { nav.open("settings/updates") }, warning = true)
-    }
     if (setup.paired && !setup.ready) {
         ErrorBanner("Finish setup so the connection survives with the screen off.", "Open", { nav.open("settings/permissions") }, warning = true)
     }
@@ -125,6 +121,14 @@ fun HomeScreen(
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             ActionTile("Use as touchpad", Icons.Filled.LocationOn, true, { nav.open("remote") }, Modifier.weight(1f))
             ActionTile("View Notifications", Icons.Filled.Notifications, true, { nav.open("notifications") }, Modifier.weight(1f))
+        }
+        var quietOn by remember { mutableStateOf(controller.quiet.enabled) }
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            ActionTile("PC screen", Icons.Filled.PlayArrow, enabled, { nav.open("pcscreen") }, Modifier.weight(1f))
+            ActionTile(if (quietOn) "Quiet mode: on" else "Quiet mode: off", Icons.Filled.Lock, true, {
+                quietOn = !quietOn
+                controller.quiet.enabled = quietOn
+            }, Modifier.weight(1f))
         }
     }
 

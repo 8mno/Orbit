@@ -83,3 +83,16 @@ Orbit is for personal use only. Prioritize the owner's actual requirements, hard
 - Do not pretend to know the contents of files you have not inspected.
 
 Orbit is an ongoing project: build on existing work, preserve working functionality, and develop it step by step into a stable, polished application.
+
+
+## Release notes
+
+Every release description is built from the merged pull requests (`scripts/release-notes.py`). Give each pull request
+description these two optional sections, written for the person who uses Orbit and not for developers:
+
+    ### What's new
+    - Something you can now do.
+    ### Fixes
+    - Something that now works.
+
+A pull request without them contributes its title instead.
