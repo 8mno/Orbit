@@ -143,6 +143,16 @@ fun OrbitShell(controller: LinkController) {
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
+            val updates = (context.applicationContext as app.orbit.android.OrbitApp).updates
+            val update by updates.available.collectAsState()
+            var bannerDismissed by rememberSaveable(update?.version) { mutableStateOf(false) }
+            val ringing by controller.ringing.collectAsState()
+            if (ringing) ErrorBanner("Your PC is making this phone ring.", "Stop", { controller.stopRinging() }, warning = true)
+            update?.let {
+                if (!bannerDismissed && page != "settings/updates") {
+                    UpdateBanner(it.version, app.orbit.android.update.releaseNoteLines(it.notes), { page = "settings/updates" }, { bannerDismissed = true })
+                }
+            }
             if (page.isEmpty()) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),

@@ -153,6 +153,10 @@ button.tile {
   background-color: #100d1c;
   border-bottom: 1px solid #2a2342;
 }
+.update-banner {
+  background-color: #1e1640;
+  border-bottom: 1px solid #5b3fb0;
+}
 .pill {
   border-radius: 9999px;
   padding: 2px 10px;
@@ -696,6 +700,19 @@ def clipboard_row(entry, on_copy):
     return row
 
 
+def release_note_lines(notes, limit=12):
+    """The user-facing lines of a release description: bullets become dots, headings and the footer are dropped."""
+    lines = []
+    for raw in str(notes or "").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or line.startswith("Commit ") or line.startswith("SHA256"):
+            continue
+        if line[:2] in ("- ", "* "):
+            line = "\u2022 " + line[2:].strip()
+        lines.append(line)
+    return lines[:limit]
+
+
 def notification_row(entry, on_reply=None):
     box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
     head = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
@@ -1122,6 +1139,7 @@ class OrbitWindow(Gtk.Window):
         content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
         outer.pack_start(content, True, True, 0)
         content.pack_start(self.build_strip(), False, False, 0)
+        content.pack_start(self.build_update_banner(), False, False, 0)
 
         body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         body.set_border_width(18)
@@ -1279,6 +1297,33 @@ class OrbitWindow(Gtk.Window):
         strip.pack_start(column, True, True, 0)
         return strip
 
+    def build_update_banner(self):
+        banner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        banner.set_border_width(12)
+        add_class(banner, "update-banner")
+        column = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        self.banner_title = label("", "title")
+        self.banner_notes = label("", "muted", wrap=True)
+        self.banner_notes.set_max_width_chars(80)
+        column.pack_start(self.banner_title, False, False, 0)
+        column.pack_start(self.banner_notes, False, False, 0)
+        banner.pack_start(column, True, True, 0)
+        banner.pack_end(push_button("Not now", lambda _b: self.dismiss_update_banner()), False, False, 0)
+        self.banner_update = push_button("Update now", lambda b: self.apply_update(b), "suggested-action")
+        banner.pack_end(self.banner_update, False, False, 0)
+        banner.pack_end(push_button("What's new", lambda _b: self.open_updates()), False, False, 0)
+        banner.set_no_show_all(True)
+        banner.hide()
+        self.update_banner = banner
+        return banner
+
+    def dismiss_update_banner(self):
+        self.update_banner.hide()
+
+    def open_updates(self):
+        self.navigate("settings")
+        self.settings_categories.select_row(self.settings_rows["updates"])
+
     def new_page(self, name, title=None):
         """A scrolling page in the stack; returns the box to fill."""
         scroller = Gtk.ScrolledWindow()
@@ -1391,9 +1436,10 @@ class OrbitWindow(Gtk.Window):
             ("Control Phone", "input-mouse-symbolic", lambda _b: self.navigate("remote")),
             ("View Notifications", "preferences-system-notifications-symbolic", lambda _b: self.navigate("notifications")),
             ("Find Phone", "find-location-symbolic", lambda _b: self.require_target(lambda i, _n: self.phone_command("find-phone {} start".format(i)))),
+            ("Quiet Mode", "notifications-disabled-symbolic", lambda _b: self.toggle_quiet_mode()),
         ]
         for index, (text, icon, callback) in enumerate(tiles):
-            grid.attach(tile_button(text, icon, callback), index % 3, index // 3, 1, 1)
+            grid.attach(tile_button(text, icon, callback), index % 4, index // 4, 1, 1)
 
         self.phone_card = card(8)
         self.phone_card.set_no_show_all(True)
@@ -1686,6 +1732,8 @@ class OrbitWindow(Gtk.Window):
             rows[name] = row
         categories.connect("row-selected", lambda _l, row: row and self.settings_stack.set_visible_child_name(row.section))
         categories.select_row(rows["general"])
+        self.settings_categories = categories
+        self.settings_rows = rows
 
     def current_computer_name(self):
         for path in (config_dir() / "device-name", Path("/etc/hostname")):
@@ -2084,6 +2132,11 @@ class OrbitWindow(Gtk.Window):
             box.pack_start(make_row(entry), False, False, 0)
         box.show_all()
 
+    def toggle_quiet_mode(self):
+        quiet = not bool(getattr(self, "last_features", {}).get("quietMode"))
+        if self.phone_command("feature quietMode {}".format("on" if quiet else "off")):
+            self.set_notice("Quiet mode is on. Pop-ups are held back." if quiet else "Quiet mode is off.")
+
     def phone_command(self, command):
         try:
             request(command)
@@ -2247,7 +2300,8 @@ class OrbitWindow(Gtk.Window):
     def refresh(self):
         try:
             status = request("status")
-            self.sync_features(status.get("features") or {})
+            self.last_features = status.get("features") or {}
+            self.sync_features(self.last_features)
             self.sync_quiet_hours(status.get("quietHours"))
             self.remote_enabled = bool(status.get("remoteControlEnabled"))
             if self.remote_enabled:
@@ -2454,10 +2508,7 @@ class OrbitWindow(Gtk.Window):
             text = "Version {} is available, but it has no download for this install.".format(latest["version"])
             self.update_button.set_sensitive(False)
         self.update_details.set_text(text)
-        lines = [
-            line for line in latest.get("notes", "").splitlines()
-            if line.strip() and not line.startswith("#")
-        ][:10]
+        lines = release_note_lines(latest.get("notes", ""))
         self.update_notes.set_text("\n".join(lines))
         self.update_card.set_no_show_all(False)
         self.update_card.show_all()
@@ -2466,6 +2517,12 @@ class OrbitWindow(Gtk.Window):
         self.update_status_progress.hide()
         self.restart_button2.hide()
         self.set_update_status(text, available=bool(latest["deb"] or latest["appimage"]), notes="\n".join(lines))
+        self.banner_title.set_text("Orbit {} is ready to install".format(latest["version"]))
+        self.banner_notes.set_text("\n".join(lines[:3]))
+        self.banner_notes.set_visible(bool(lines))
+        self.banner_update.set_sensitive(bool(latest["deb"] or latest["appimage"]))
+        self.update_banner.set_no_show_all(False)
+        self.update_banner.show_all()
         return False
 
     def set_update_progress(self, percent):
@@ -2524,6 +2581,7 @@ class OrbitWindow(Gtk.Window):
         threading.Thread(target=worker, daemon=True).start()
 
     def update_done(self, message, restart=False):
+        self.update_banner.hide()
         self.update_details.set_text(message)
         self.update_status.set_text(message)
         self.set_notice(message)

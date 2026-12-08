@@ -38,7 +38,7 @@ fun UpdatePanel(manager: UpdateManager) {
         }
         available?.takeIf { it.notes.isNotBlank() }?.let { info ->
             SectionTitle("What's new in ${info.version}")
-            Muted(info.notes.lineSequence().filter { it.isNotBlank() && !it.startsWith("#") }.take(12).joinToString("\n"))
+            Muted(app.orbit.android.update.releaseNoteLines(info.notes).joinToString("\n"))
         }
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             SecondaryButton("Check for updates", { manager.check(true) }, enabled = !busy)

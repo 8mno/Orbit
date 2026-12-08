@@ -285,3 +285,23 @@ fun SegmentedTabs(labels: List<String>, selected: Int, onSelect: (Int) -> Unit) 
         }
     }
 }
+
+/** A violet banner shown on every page while an update is waiting; the first few release notes are previewed. */
+@Composable
+fun UpdateBanner(version: String, notes: List<String>, onOpen: () -> Unit, onDismiss: () -> Unit) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(OrbitColors.Accent.copy(alpha = 0.16f))
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text("Orbit $version is ready", color = OrbitColors.Text, fontWeight = FontWeight.SemiBold)
+        notes.take(3).forEach { Text(it, color = OrbitColors.TextMuted, maxLines = 2) }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = onOpen) { Text("See what's new") }
+            TextButton(onClick = onDismiss) { Text("Not now") }
+        }
+    }
+}
