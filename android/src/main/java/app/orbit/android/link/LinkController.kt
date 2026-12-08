@@ -487,7 +487,24 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
         return ReceivingFile(offer, uri, output)
     }
 
+    /** Android 7-9 has no MediaStore.Downloads; files go to the app's own Download/Orbit folder, which needs no permission. */
+    private fun createLegacyDownloadsEntry(name: String): Uri {
+        val dir = File(appContext.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: appContext.filesDir, "Orbit")
+        if (!dir.isDirectory && !dir.mkdirs()) throw IOException("Cannot create the Orbit download folder")
+        val base = name.substringBeforeLast('.', name)
+        val extension = name.substringAfterLast('.', "").let { if (it.isEmpty()) "" else ".$it" }
+        var target = File(dir, name)
+        var counter = 1
+        while (target.exists()) {
+            target = File(dir, "$base ($counter)$extension")
+            counter++
+        }
+        if (!target.createNewFile()) throw IOException("Cannot create ${target.name}")
+        return Uri.fromFile(target)
+    }
+
     private fun createDownloadsEntry(name: String): Uri {
+        if (Build.VERSION.SDK_INT < 29) return createLegacyDownloadsEntry(name)
         val extension = name.substringAfterLast('.', "").lowercase()
         val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension) ?: "application/octet-stream"
         val values = ContentValues().apply {
@@ -551,6 +568,12 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
 
     fun sendRemoteText(text: String) =
         post(Command.SendRemoteInput(JSONObject().put("action", "type").put("text", text)))
+
+    fun sendRemoteCombo(combo: String) =
+        post(Command.SendRemoteInput(JSONObject().put("action", "combo").put("combo", combo)))
+
+    fun sendRemoteDoubleClick() =
+        post(Command.SendRemoteInput(JSONObject().put("action", "dblclick").put("button", 1)))
 
     fun sendRemoteKey(key: String) =
         post(Command.SendRemoteInput(JSONObject().put("action", "key").put("key", key)))
@@ -1082,7 +1105,7 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
                                     }
                                     receivingFile = null
                                     statusText =
-                                        if (ok) "Saved ${active.offer.name} to Downloads/Orbit" else "Could not verify ${active.offer.name}; the partial file was removed"
+                                        if (ok) "Saved ${active.offer.name} to ${receiveFolderLabel()}" else "Could not verify ${active.offer.name}; the partial file was removed"
                                     logActivity(
                                         if (ok) ActivityKind.FileReceived else ActivityKind.Failure,
                                         if (ok) "Received ${active.offer.name}" else "Could not verify ${active.offer.name}",
@@ -1430,6 +1453,10 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
     }
 
     private fun discardPartialFile(uri: Uri) {
+        if (uri.scheme == "file") {
+            runCatching { uri.path?.let { File(it).delete() } }
+            return
+        }
         val removed = runCatching { appContext.contentResolver.delete(uri, null, null) > 0 }.getOrDefault(false)
         if (!removed) runCatching { DocumentsContract.deleteDocument(appContext.contentResolver, uri) }
     }

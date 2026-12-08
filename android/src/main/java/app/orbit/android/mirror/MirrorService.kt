@@ -38,7 +38,11 @@ class MirrorService : Service() {
         )
         val controller = (application as OrbitApp).controller
         createChannel(this)
-        startForeground(NOTIFICATION_ID, runningNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
+        if (Build.VERSION.SDK_INT >= 29) {
+            startForeground(NOTIFICATION_ID, runningNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
+        } else {
+            startForeground(NOTIFICATION_ID, runningNotification())
+        }
         if (data == null) {
             controller.reportMirror("error", message = "Screen sharing was not allowed")
             stopSelf()
@@ -122,7 +126,7 @@ class MirrorService : Service() {
                 .putExtra(EXTRA_MAX_SIZE, params.maxSize)
                 .putExtra(EXTRA_FPS, params.fps)
                 .putExtra(EXTRA_BITRATE, params.bitrate)
-            context.startForegroundService(intent)
+            if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(intent) else context.startService(intent)
         }
 
         fun stop(context: Context) {

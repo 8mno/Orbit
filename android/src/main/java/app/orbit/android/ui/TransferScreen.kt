@@ -20,6 +20,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import app.orbit.android.link.ActivityKind
 import app.orbit.android.link.LinkController
+import app.orbit.android.link.receiveFolderLabel
 import app.orbit.android.link.LinkState
 import app.orbit.android.ui.theme.OrbitColors
 
@@ -78,7 +79,7 @@ fun TransferScreen(controller: LinkController, state: LinkState, nav: Nav, onSen
             }
             OrbitCard {
                 SectionTitle("Receiving")
-                LabeledValue("Saved to", "Downloads/Orbit")
+                LabeledValue("Saved to", receiveFolderLabel())
                 ToggleRow("Accept files automatically", "Files from your paired PC are saved without asking.", autoAccept, {
                     autoAccept = it
                     controller.autoAcceptFiles = it

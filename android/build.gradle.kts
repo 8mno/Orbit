@@ -28,7 +28,7 @@ android {
 
     defaultConfig {
         applicationId = "app.orbit.android"
-        minSdk = 29
+        minSdk = 24
         targetSdk = 35
         // CI passes -PbuildNumber (major*1000000 + minor*1000 + patch) and -PversionName (for example
         // 0.1.3); update checks compare the number.
@@ -69,6 +69,8 @@ dependencies {
     implementation("androidx.compose.material3:material3:1.4.0")
     implementation("androidx.compose.material:material-icons-core:1.7.8")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
+    // Android before 10 has no TLS 1.3 in the system; Orbit Link needs it.
+    implementation("org.conscrypt:conscrypt-android:2.5.3")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")

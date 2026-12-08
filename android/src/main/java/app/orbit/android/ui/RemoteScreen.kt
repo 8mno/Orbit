@@ -1,17 +1,10 @@
 package app.orbit.android.ui
 
 import android.content.Intent
-import android.os.SystemClock
 import android.provider.Settings
-import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -20,15 +13,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import app.orbit.android.link.LinkController
 import app.orbit.android.link.LinkState
 import app.orbit.android.ui.theme.OrbitColors
-import kotlin.math.roundToInt
 
 /** Remote control (docs/UI_SPEC.md 3.7): this phone as a touchpad and keyboard, plus the PC-controls-phone setup. */
 @Composable
@@ -47,74 +37,36 @@ fun RemoteScreen(controller: LinkController, state: LinkState, setup: SetupStatu
         SecondaryButton("Open PC screen", { nav.open("pcscreen") }, connected, Modifier.fillMaxWidth())
     }
 
+    var tab by rememberSaveable { mutableStateOf(0) }
     OrbitCard {
-        SectionTitle("Touchpad")
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(176.dp)
-                .background(OrbitColors.SurfaceRaised, RoundedCornerShape(14.dp))
-                .pointerInput(controller) {
-                    detectTapGestures { controller.sendRemoteInput("click", button = 1) }
+        SegmentedTabs(listOf("Touchpad", "Keys", "Shortcuts", "Media"), tab) { tab = it }
+        when (tab) {
+            0 -> {
+                Touchpad(controller, connected)
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SecondaryButton("Left", { controller.sendRemoteInput("click", button = 1) }, connected, Modifier.weight(1f))
+                    SecondaryButton("Double", { controller.sendRemoteDoubleClick() }, connected, Modifier.weight(1f))
+                    SecondaryButton("Middle", { controller.sendRemoteInput("click", button = 2) }, connected, Modifier.weight(1f))
+                    SecondaryButton("Right", { controller.sendRemoteInput("click", button = 3) }, connected, Modifier.weight(1f))
                 }
-                .pointerInput(controller) {
-                    // The PC accepts at most 30 input events per second, but touch events arrive
-                    // faster. Sum the movement and send it every 25 ms instead of dropping the excess.
-                    var pendingX = 0f
-                    var pendingY = 0f
-                    var lastSent = 0L
-                    fun flush() {
-                        val dx = pendingX.roundToInt()
-                        val dy = pendingY.roundToInt()
-                        if (dx != 0 || dy != 0) {
-                            controller.sendRemoteInput("move", dx, dy)
-                            pendingX -= dx
-                            pendingY -= dy
-                        }
-                        lastSent = SystemClock.uptimeMillis()
-                    }
-                    detectDragGestures(
-                        onDragEnd = { flush() },
-                        onDragCancel = { flush() },
-                    ) { change, dragAmount ->
-                        change.consume()
-                        // Faster finger movement travels further, like a real touchpad.
-                        val speed = kotlin.math.hypot(dragAmount.x, dragAmount.y)
-                        val gain = (1.2f + speed / 25f).coerceAtMost(3f)
-                        pendingX += dragAmount.x * gain
-                        pendingY += dragAmount.y * gain
-                        if (SystemClock.uptimeMillis() - lastSent >= 25L) flush()
-                    }
-                },
-            contentAlignment = Alignment.Center,
-        ) {
-            Text("Drag to move · tap to click", color = OrbitColors.TextMuted)
+            }
+            1 -> {
+                NavigationKeyGrid(controller, connected)
+                OutlinedTextField(
+                    value = remoteText,
+                    onValueChange = { remoteText = it.take(512) },
+                    label = { Text("Type on PC") },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                )
+                SecondaryButton("Send text", {
+                    controller.sendRemoteText(remoteText)
+                    remoteText = ""
+                }, connected && remoteText.isNotEmpty(), Modifier.fillMaxWidth())
+            }
+            2 -> ShortcutKeyGrid(controller, connected)
+            else -> MediaKeyGrid(controller, connected)
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            SecondaryButton("Right click", { controller.sendRemoteInput("click", button = 3) }, connected)
-            SecondaryButton("Scroll up", { controller.sendRemoteScroll("up", 2) }, connected)
-            SecondaryButton("Scroll down", { controller.sendRemoteScroll("down", 2) }, connected)
-        }
-    }
-
-    OrbitCard {
-        SectionTitle("Keyboard")
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            SecondaryButton("Enter", { controller.sendRemoteKey("Return") }, connected)
-            SecondaryButton("Esc", { controller.sendRemoteKey("Escape") }, connected)
-            SecondaryButton("Backspace", { controller.sendRemoteKey("BackSpace") }, connected)
-        }
-        OutlinedTextField(
-            value = remoteText,
-            onValueChange = { remoteText = it.take(512) },
-            label = { Text("Type on PC") },
-            modifier = Modifier.fillMaxWidth(),
-            singleLine = true,
-        )
-        SecondaryButton("Send text", {
-            controller.sendRemoteText(remoteText)
-            remoteText = ""
-        }, connected && remoteText.isNotEmpty())
         status?.let { Text(it, color = OrbitColors.AccentLight) }
     }
 

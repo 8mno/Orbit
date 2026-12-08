@@ -23,6 +23,34 @@ const ALLOWED_KEYS: &[&str] = &[
     "Page_Up",
     "Page_Down",
     "Delete",
+    "F5",
+    "F11",
+    "XF86AudioPlay",
+    "XF86AudioNext",
+    "XF86AudioPrev",
+    "XF86AudioRaiseVolume",
+    "XF86AudioLowerVolume",
+    "XF86AudioMute",
+];
+
+/// Shortcuts the phone may press; anything else is refused so the phone cannot run arbitrary key chords.
+const ALLOWED_COMBOS: &[&str] = &[
+    "ctrl+c",
+    "ctrl+v",
+    "ctrl+x",
+    "ctrl+a",
+    "ctrl+z",
+    "ctrl+y",
+    "ctrl+f",
+    "ctrl+s",
+    "ctrl+w",
+    "ctrl+t",
+    "ctrl+l",
+    "ctrl+shift+t",
+    "ctrl+Tab",
+    "alt+Tab",
+    "alt+Left",
+    "alt+Right",
 ];
 
 pub async fn execute(body: &Value) -> Result<(), String> {
@@ -107,6 +135,27 @@ fn command_args(body: &Value) -> Result<Vec<String>, String> {
             }
             vec!["click".into(), button.to_string()]
         }
+        "dblclick" => {
+            let button = body["button"].as_u64().unwrap_or(1);
+            if !(1..=3).contains(&button) {
+                return Err("only left, middle, and right mouse buttons are allowed".into());
+            }
+            vec![
+                "click".into(),
+                "--repeat".into(),
+                "2".into(),
+                "--delay".into(),
+                "80".into(),
+                button.to_string(),
+            ]
+        }
+        "combo" => {
+            let combo = body["combo"].as_str().ok_or("missing key combination")?;
+            if !ALLOWED_COMBOS.contains(&combo) {
+                return Err("key combination is not in the remote-control allowlist".into());
+            }
+            vec!["key".into(), combo.into()]
+        }
         "scroll" => {
             let direction = body["direction"]
                 .as_str()
@@ -168,6 +217,21 @@ mod tests {
         assert!(ALLOWED_KEYS.contains(&"Escape"));
         assert!(!ALLOWED_KEYS.contains(&"xdotool"));
         assert!(!ALLOWED_KEYS.contains(&"Control_L+Alt_L+t"));
+    }
+
+    #[test]
+    fn double_clicks_and_shortcuts_are_limited_to_known_values() {
+        assert_eq!(
+            command_args(&json!({ "action": "dblclick" })).unwrap(),
+            vec!["click", "--repeat", "2", "--delay", "80", "1"]
+        );
+        assert!(command_args(&json!({ "action": "dblclick", "button": 8 })).is_err());
+        assert_eq!(
+            command_args(&json!({ "action": "combo", "combo": "ctrl+c" })).unwrap(),
+            vec!["key", "ctrl+c"]
+        );
+        assert!(command_args(&json!({ "action": "combo", "combo": "ctrl+alt+Delete" })).is_err());
+        assert!(command_args(&json!({ "action": "key", "key": "XF86AudioMute" })).is_ok());
     }
 
     #[test]
