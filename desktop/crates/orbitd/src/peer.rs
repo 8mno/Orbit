@@ -59,10 +59,12 @@ where
             "connection",
             format!("Connected to {}", paired_name(state, &device_id)),
         );
-        tokio::spawn(crate::notification::notify_local(
-            "Orbit connected".to_string(),
-            format!("Linked to {}", paired_name(state, &device_id)),
-        ));
+        if state.features.enabled("popupConnection") {
+            tokio::spawn(crate::notification::notify_local(
+                "Orbit connected".to_string(),
+                format!("Linked to {}", paired_name(state, &device_id)),
+            ));
+        }
     }
 
     let identity = Packet::new(
@@ -214,7 +216,11 @@ where
                         state.record_notification(package_name, title, body);
                     }
                     let result = if state.features.enabled("notificationsFromPhone") {
-                        crate::notification::show(package_name, title, body).await
+                        if state.features.enabled("popupPhoneNotifications") {
+                            crate::notification::show(package_name, title, body).await
+                        } else {
+                            Ok(())
+                        }
                     } else {
                         Err("Phone notifications are turned off on this PC".to_string())
                     };
@@ -440,13 +446,15 @@ where
                                     path.file_name().and_then(|v| v.to_str()).unwrap_or("file")
                                 ),
                             );
-                            tokio::spawn(crate::notification::notify_local(
-                                "File received".to_string(),
-                                format!(
-                                    "{} saved in Downloads/Orbit",
-                                    path.file_name().and_then(|v| v.to_str()).unwrap_or("file")
-                                ),
-                            ));
+                            if state.features.enabled("popupFiles") {
+                                tokio::spawn(crate::notification::notify_local(
+                                    "File received".to_string(),
+                                    format!(
+                                        "{} saved in Downloads/Orbit",
+                                        path.file_name().and_then(|v| v.to_str()).unwrap_or("file")
+                                    ),
+                                ));
+                            }
                             send(stream, &Packet::new("orbit.file.result", json!({
                                 "transferId": transfer_id,
                                 "ok": true,
@@ -537,13 +545,15 @@ impl Drop for ConnectionGuard {
                     "connection",
                     format!("{} disconnected", paired_name(&self.state, &self.device_id)),
                 );
-                tokio::spawn(crate::notification::notify_local(
-                    "Orbit disconnected".to_string(),
-                    format!(
-                        "{} is no longer connected",
-                        paired_name(&self.state, &self.device_id)
-                    ),
-                ));
+                if self.state.features.enabled("popupConnection") {
+                    tokio::spawn(crate::notification::notify_local(
+                        "Orbit disconnected".to_string(),
+                        format!(
+                            "{} is no longer connected",
+                            paired_name(&self.state, &self.device_id)
+                        ),
+                    ));
+                }
             }
         }
     }

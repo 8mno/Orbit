@@ -6,13 +6,17 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 
 /// Every switch the daemon knows. All of them default to on.
-pub const NAMES: [&str; 6] = [
+pub const NAMES: [&str; 10] = [
     "clipboardFromPhone",
     "notificationsFromPhone",
     "filesFromPhone",
     "textFromPhone",
     "screenForPhone",
     "keepHistory",
+    "popupPhoneNotifications",
+    "popupFiles",
+    "popupConnection",
+    "popupText",
 ];
 
 pub struct FeatureStore {

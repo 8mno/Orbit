@@ -41,7 +41,7 @@ def main():
         "connected": [device],
         "clipboardHistory": [{"text": "https://example.org/some/long/link", "direction": "received", "at": 1700000000}],
         "notifications": [{"app": "com.whatsapp", "title": "Sam", "body": "See you at 6?", "at": 1700000000}],
-        "features": {"clipboardFromPhone": True, "notificationsFromPhone": False, "filesFromPhone": True, "textFromPhone": True, "screenForPhone": True, "keepHistory": True},
+        "features": {"clipboardFromPhone": True, "notificationsFromPhone": False, "filesFromPhone": True, "textFromPhone": True, "screenForPhone": True, "keepHistory": True, "popupPhoneNotifications": True, "popupFiles": True, "popupText": True, "popupConnection": True},
         "transfers": [
             {"id": "t1", "deviceId": "a" * 32, "name": "holiday-video.mp4", "direction": "sending", "done": 734003200, "total": 2147483648, "bytesPerSecond": 9437184}
         ],

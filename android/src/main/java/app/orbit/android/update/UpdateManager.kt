@@ -42,6 +42,11 @@ class UpdateManager(context: Context, private val scope: CoroutineScope) {
         get() = prefs.getBoolean("autoUpdateCheck", true)
         set(value) = prefs.edit().putBoolean("autoUpdateCheck", value).apply()
 
+    /** Whether a notification announces a new version; the Updates page still shows it either way. */
+    var notify: Boolean
+        get() = prefs.getBoolean("notifyUpdates", true)
+        set(value) = prefs.edit().putBoolean("notifyUpdates", value).apply()
+
     private var periodic = false
 
     /** Checks at most every few hours, and only if the user has not turned automatic checks off. */
@@ -63,7 +68,7 @@ class UpdateManager(context: Context, private val scope: CoroutineScope) {
     }
 
     private fun announce(info: UpdateInfo) {
-        if (prefs.getString("notifiedUpdate", "") == info.version) return
+        if (!notify || prefs.getString("notifiedUpdate", "") == info.version) return
         if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(appContext, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) return
