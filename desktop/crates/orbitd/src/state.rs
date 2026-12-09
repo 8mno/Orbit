@@ -121,6 +121,7 @@ impl State {
 
     /// Opens an invitation that a phone can use to pair without waiting for approval on this PC.
     /// It ends after [`INVITE_SECONDS`] or when it is used.
+    #[allow(deprecated)] // the same provider the TLS code uses; only its random source is needed
     pub fn start_invite(&self) -> Result<String, String> {
         let mut bytes = [0u8; 8];
         rustls::crypto::ring::default_provider()
