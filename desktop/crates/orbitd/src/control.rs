@@ -73,19 +73,29 @@ pub async fn handle_control(state: Arc<State>, mut stream: UnixStream) -> Result
         }
     } else if let Some(device_id) = command.strip_prefix("send-clipboard ") {
         match read_text().await {
-            Ok(text) => match state
-                .send_to_device(
-                    device_id,
-                    Packet::new("orbit.clipboard.update", json!({ "text": text })),
-                )
-                .await
-            {
-                Ok(()) => {
-                    state.record_clipboard("sent", &text);
-                    ok()
+            Ok(text) => {
+                let large = text.len() > crate::clipboard::MAX_CLIPBOARD_BYTES;
+                let packet = if large {
+                    let mut packet =
+                        Packet::new(orbit_core::CLIPBOARD_TEXT, json!({ "size": text.len() }));
+                    packet.payload = text.as_bytes().to_vec();
+                    packet
+                } else {
+                    Packet::new("orbit.clipboard.update", json!({ "text": text }))
+                };
+                match state.send_to_device(device_id, packet).await {
+                    Ok(()) => {
+                        let label = if large {
+                            format!("Long text ({} KB)", text.len().div_ceil(1024))
+                        } else {
+                            text.clone()
+                        };
+                        state.record_clipboard("sent", &label);
+                        ok()
+                    }
+                    Err(message) => error(&message),
                 }
-                Err(message) => error(&message),
-            },
+            }
             Err(message) => error(&message),
         }
     } else if let Some(device_id) = command.strip_prefix("send-clipboard-image ") {

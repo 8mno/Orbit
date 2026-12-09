@@ -5,7 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.core.content.FileProvider
-import app.orbit.android.core.MAX_PAYLOAD_SIZE
+import app.orbit.android.core.MAX_CLIPBOARD_PAYLOAD
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
@@ -14,7 +14,7 @@ import java.io.InputStream
 class PreparedImage(val bytes: ByteArray, val mime: String)
 
 object ClipboardImages {
-    private const val MAX_SOURCE_BYTES = 24 * 1024 * 1024
+    private const val MAX_SOURCE_BYTES = 40 * 1024 * 1024
     private const val MAX_SIDE = 2048
 
     /** "image/png" or "image/jpeg" judged by the first bytes, or null for anything else. */
@@ -55,7 +55,7 @@ object ClipboardImages {
         val resolver = context.contentResolver
         val raw = resolver.openInputStream(uri)?.use { readLimited(it, MAX_SOURCE_BYTES) }
         val mime = raw?.let(::imageMime)
-        if (raw != null && mime != null && raw.size <= MAX_PAYLOAD_SIZE) {
+        if (raw != null && mime != null && raw.size <= MAX_CLIPBOARD_PAYLOAD) {
             PreparedImage(raw, mime)
         } else if (raw == null) {
             null
@@ -70,7 +70,7 @@ object ClipboardImages {
                 for (quality in intArrayOf(85, 70, 55)) {
                     val out = ByteArrayOutputStream()
                     bitmap.compress(Bitmap.CompressFormat.JPEG, quality, out)
-                    if (out.size() <= MAX_PAYLOAD_SIZE) {
+                    if (out.size() <= MAX_CLIPBOARD_PAYLOAD) {
                         result = PreparedImage(out.toByteArray(), "image/jpeg")
                         break
                     }

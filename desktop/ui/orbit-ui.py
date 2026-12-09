@@ -1691,7 +1691,7 @@ class OrbitWindow(Gtk.Window):
         picture = push_button("Send copied picture", lambda _b: self.require_target(lambda i, _n: self.send_clipboard_image(i)), None, "image-x-generic-symbolic")
         picture.set_halign(Gtk.Align.START)
         send.pack_start(picture, False, False, 0)
-        send.pack_start(label("Copy a picture (a screenshot, say), then send it. Pictures up to 1 MiB, PNG or JPEG.", "muted", wrap=True), False, False, 0)
+        send.pack_start(label("Copy a picture (a screenshot, say), then send it. Pictures up to 10 MB, PNG or JPEG.", "muted", wrap=True), False, False, 0)
         info = card(8)
         page.pack_start(info, False, False, 0)
         info.pack_start(label("How it works", "title"), False, False, 0)
@@ -1756,6 +1756,8 @@ class OrbitWindow(Gtk.Window):
         devices_card = card(10)
         page.pack_start(devices_card, False, False, 0)
         devices_card.pack_start(label("Paired devices", "title"), False, False, 0)
+        self.devices_summary = label("", "muted", wrap=True)
+        devices_card.pack_start(self.devices_summary, False, False, 0)
         self.devices_list = Gtk.ListBox()
         self.devices_list.set_selection_mode(Gtk.SelectionMode.NONE)
         devices_card.pack_start(self.devices_list, False, False, 0)
@@ -2281,7 +2283,7 @@ class OrbitWindow(Gtk.Window):
         self.home_pc["tag"].set_text("This Device")
         self.set_pill(self.home_pc["state"], "Online", "online")
 
-        phone = paired[0] if paired else None
+        phone = self.choose_phone(paired, connected)
         self.home_target = None
         report = {}
         if phone is None:
@@ -2293,7 +2295,7 @@ class OrbitWindow(Gtk.Window):
             strip = ("offline", "No phone paired", "Open Orbit on your phone to pair")
         else:
             device_id = str(phone.get("deviceId", ""))
-            phone_name = str(phone.get("name", "Phone"))
+            phone_name = self.device_label(device_id, str(phone.get("name", "Phone")))
             is_connected = device_id in connected
             report = reports.get(device_id) or {}
             self.home_phone["avatar"].set_content(load_photo(device_id), phone_name)
@@ -2497,6 +2499,52 @@ class OrbitWindow(Gtk.Window):
         self.advanced_box.pack_start(value_row("Protocol", "Orbit Link {} · TCP port {}".format(status.get("protocolVersion", "?"), status.get("port", "?"))), False, False, 0)
         self.advanced_box.show_all()
 
+    def choose_phone(self, paired, connected):
+        """The device Home shows and actions target: the one picked on Devices, else the first connected, else the first paired."""
+        if not paired:
+            return None
+        chosen = self.settings.get("activeDevice")
+        for device in paired:
+            if str(device.get("deviceId", "")) == chosen:
+                return device
+        for device in paired:
+            if str(device.get("deviceId", "")) in connected:
+                return device
+        return paired[0]
+
+    def device_label(self, device_id, name):
+        alias = (self.settings.get("deviceAliases") or {}).get(device_id)
+        return alias if isinstance(alias, str) and alias.strip() else name
+
+    def make_active(self, device_id):
+        self.settings["activeDevice"] = device_id
+        save_settings(self.settings)
+        self.refresh()
+
+    def rename_device(self, device_id, current):
+        dialog = Gtk.Dialog(title="Rename device", transient_for=self, flags=Gtk.DialogFlags.MODAL)
+        dialog.add_buttons("Cancel", Gtk.ResponseType.CANCEL, "Save", Gtk.ResponseType.OK)
+        entry = Gtk.Entry()
+        entry.set_text(current)
+        entry.set_activates_default(True)
+        dialog.get_content_area().pack_start(label("Only changes the name shown on this computer. Leave empty to use the device's own name.", "muted", wrap=True), False, False, 8)
+        dialog.get_content_area().pack_start(entry, False, False, 8)
+        dialog.set_default_response(Gtk.ResponseType.OK)
+        dialog.show_all()
+        response = dialog.run()
+        name = entry.get_text().strip()[:64]
+        dialog.destroy()
+        if response != Gtk.ResponseType.OK:
+            return
+        aliases = dict(self.settings.get("deviceAliases") or {})
+        if name:
+            aliases[device_id] = name
+        else:
+            aliases.pop(device_id, None)
+        self.settings["deviceAliases"] = aliases
+        save_settings(self.settings)
+        self.refresh()
+
     def clear_devices(self):
         clear_children(self.devices_list)
 
@@ -2505,13 +2553,21 @@ class OrbitWindow(Gtk.Window):
         if not devices:
             self.devices_list.add(empty_state("phone-symbolic", "No devices paired yet."))
             self.devices_list.show_all()
+            self.devices_summary.set_text("")
             return
+
+        online_count = sum(1 for device in devices if str(device.get("deviceId", "")) in connected)
+        self.devices_summary.set_text(
+            "{} paired, {} connected. The active device is the one Home shows and quick actions send to; each row can also send on its own.".format(len(devices), online_count)
+        )
+        active = self.choose_phone(devices, connected)
+        active_id = str(active.get("deviceId", "")) if active else ""
 
         for device in devices:
             device_id = str(device.get("deviceId", ""))
             valid_id = bool(DEVICE_ID_RE.fullmatch(device_id))
             online = device_id in connected
-            device_name = str(device.get("name", "Unknown device"))
+            device_name = self.device_label(device_id, str(device.get("name", "Unknown device")))
 
             row = Gtk.ListBoxRow()
             line = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
@@ -2523,12 +2579,28 @@ class OrbitWindow(Gtk.Window):
 
             details = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
             details.pack_start(label(device_name, "title"), False, False, 0)
-            details.pack_start(pill("Connected" if online else "Offline", "online" if online else "offline"), False, False, 0)
+            badges = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+            badges.pack_start(pill("Connected" if online else "Offline", "online" if online else "offline"), False, False, 0)
+            if device_id == active_id and len(devices) > 1:
+                badges.pack_start(pill("Active", "online"), False, False, 0)
+            details.pack_start(badges, False, False, 0)
             summary = describe_device_status(reports.get(device_id, {}))
             details.pack_start(label(summary if summary else device_id, "muted"), False, False, 0)
             line.pack_start(details, True, True, 0)
 
             if valid_id:
+                menu = Gtk.MenuButton()
+                menu.set_label("More")
+                popover = Gtk.Popover()
+                options = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+                options.set_border_width(8)
+                if len(devices) > 1 and device_id != active_id:
+                    options.pack_start(push_button("Make active", lambda _b, i=device_id, p=popover: (p.popdown(), self.make_active(i))), False, False, 0)
+                options.pack_start(push_button("Rename…", lambda _b, i=device_id, n=device_name, p=popover: (p.popdown(), self.rename_device(i, n))), False, False, 0)
+                options.show_all()
+                popover.add(options)
+                menu.set_popover(popover)
+                line.pack_end(menu, False, False, 0)
                 line.pack_end(push_button("Unpair", lambda _b, i=device_id, n=device_name: self.confirm_unpair(i, n), "destructive-action"), False, False, 0)
                 clipboard = push_button("Send clipboard", lambda _b, i=device_id: self.send_clipboard(i))
                 clipboard.set_sensitive(online)

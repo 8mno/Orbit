@@ -27,6 +27,13 @@ class ClipboardImagesTest {
     }
 
     @Test
+    fun clipboardPayloadsMayBeLargerThanOtherPayloads() {
+        assertEquals(10 * 1024 * 1024, app.orbit.android.core.maxPayload(CLIPBOARD_IMAGE))
+        assertEquals(10 * 1024 * 1024, app.orbit.android.core.maxPayload(app.orbit.android.core.CLIPBOARD_TEXT))
+        assertEquals(1024 * 1024, app.orbit.android.core.maxPayload(app.orbit.android.core.MIRROR_FRAME))
+    }
+
+    @Test
     fun clipboardPicturesAreSentWithARawPayload() {
         assertTrue(hasPayload(CLIPBOARD_IMAGE))
         val packet = Packet.clipboardImage(byteArrayOf(1, 2, 3), "image/png")
