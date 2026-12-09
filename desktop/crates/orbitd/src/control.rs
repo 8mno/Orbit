@@ -88,6 +88,29 @@ pub async fn handle_control(state: Arc<State>, mut stream: UnixStream) -> Result
             },
             Err(message) => error(&message),
         }
+    } else if let Some(device_id) = command.strip_prefix("send-clipboard-image ") {
+        match crate::clipboard::read_image().await {
+            Ok(bytes) => {
+                let mime = crate::clipboard::image_mime(&bytes).unwrap_or("image/png");
+                let size = bytes.len();
+                let mut packet = Packet::new(
+                    orbit_core::CLIPBOARD_IMAGE,
+                    json!({ "size": size, "mime": mime }),
+                );
+                packet.payload = bytes;
+                match state.send_to_device(device_id, packet).await {
+                    Ok(()) => {
+                        state.record_clipboard(
+                            "sent",
+                            &format!("Picture ({} KB)", size.div_ceil(1024)),
+                        );
+                        ok()
+                    }
+                    Err(message) => error(&message),
+                }
+            }
+            Err(message) => error(&message),
+        }
     } else if command == "refresh-photo" {
         // The window saved a new picture; push it to every connected phone.
         let packet = crate::photo::own_packet().unwrap_or_else(crate::photo::removal_packet);

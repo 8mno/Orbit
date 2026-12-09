@@ -12,7 +12,7 @@ use tokio::sync::mpsc;
 use tokio::time::{interval, timeout, MissedTickBehavior};
 use tokio_rustls::TlsAcceptor;
 
-use crate::clipboard::{write_text, MAX_CLIPBOARD_BYTES};
+use crate::clipboard::{write_image, write_text, MAX_CLIPBOARD_BYTES};
 use crate::state::State;
 use crate::transfer::IncomingTransfer;
 
@@ -175,6 +175,36 @@ where
                     match result {
                         Ok(()) => {
                             state.record_clipboard("received", text);
+                            send(
+                                stream,
+                                &Packet::new("orbit.clipboard.result", json!({ "ok": true })),
+                            )
+                            .await?;
+                        }
+                        Err(error) => {
+                            send(
+                                stream,
+                                &Packet::new(
+                                    "orbit.clipboard.result",
+                                    json!({ "ok": false, "reason": error }),
+                                ),
+                            )
+                            .await?;
+                        }
+                    }
+                }
+                "orbit.clipboard.image" if trusted => {
+                    let result = if !state.features.enabled("clipboardFromPhone") {
+                        Err("Clipboard sync from the phone is turned off on this PC".to_string())
+                    } else {
+                        write_image(&packet.payload).await
+                    };
+                    match result {
+                        Ok(()) => {
+                            state.record_clipboard(
+                                "received",
+                                &format!("Picture ({} KB)", packet.payload.len().div_ceil(1024)),
+                            );
                             send(
                                 stream,
                                 &Packet::new("orbit.clipboard.result", json!({ "ok": true })),

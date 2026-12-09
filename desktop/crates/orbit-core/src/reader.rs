@@ -73,7 +73,18 @@ impl PacketReader {
 #[cfg(test)]
 mod mirror_tests {
     use super::*;
-    use crate::packet::MIRROR_FRAME;
+    use crate::packet::{CLIPBOARD_IMAGE, MIRROR_FRAME};
+
+    #[test]
+    fn clipboard_pictures_carry_a_raw_payload() {
+        let mut packet = Packet::new(CLIPBOARD_IMAGE, serde_json::json!({ "size": 3 }));
+        packet.payload = vec![0xFF, 0xD8, 0xFF];
+        let mut reader = PacketReader::new();
+        reader.push(&packet.encode().unwrap());
+        let read = reader.next_packet().unwrap().unwrap();
+        assert_eq!(read.kind, CLIPBOARD_IMAGE);
+        assert_eq!(read.payload, vec![0xFF, 0xD8, 0xFF]);
+    }
 
     #[test]
     fn mirror_frames_carry_a_raw_payload() {
