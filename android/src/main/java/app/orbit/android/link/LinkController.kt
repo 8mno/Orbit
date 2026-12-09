@@ -50,6 +50,8 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ChannelResult
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -347,6 +349,34 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
     @Volatile private var reconnectRequested = false
 
     suspend fun identity(): Result<Identity> = identityDeferred.await()
+
+    /** A scanned QR code waiting for its PC, and whether to ask for pairing as soon as a PC that is not yet paired answers. */
+    @Volatile private var invite: PairInvite? = null
+    @Volatile private var pairOnConnect = false
+
+    /** Connects to the PC in a pairing QR code, checks its certificate against the code and pairs without further taps. */
+    fun connectWithInvite(code: PairInvite) {
+        scope.launch {
+            if (job?.isActive == true) {
+                stopAutoReconnect()
+                withTimeoutOrNull(3_000L) { state.first { it is LinkState.Idle || it is LinkState.Failed } }
+            }
+            invite = code
+            pairOnConnect = false
+            connect(code.host, code.port)
+        }
+    }
+
+    fun reportPairLinkProblem() {
+        mutableState.value = LinkState.Failed("That pairing code is not valid. Start pairing again on the PC.")
+    }
+
+    /** Connects to a PC that says it is ready to pair and asks it to pair; both screens then show the matching code. */
+    fun connectToPair(host: String, port: Int) {
+        invite = null
+        pairOnConnect = true
+        connect(host, port)
+    }
 
     fun connect(host: String, port: Int) {
         val current = mutableState.value
@@ -888,6 +918,25 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
 
         mutableState.value =
             if (trust.isTrusted(peer.fingerprint)) LinkState.Connected(peer, null) else LinkState.NeedsPairing(peer)
+        if (mutableState.value is LinkState.NeedsPairing) {
+            val expected = invite
+            if (expected != null) {
+                if (expected.fingerprint.equals(peer.fingerprint, ignoreCase = true)) {
+                    queue.trySend(Command.RequestPairing)
+                    queue.trySend(Command.Accept)
+                } else {
+                    invite = null
+                    fail("The PC at that address is not the one in the code. Nothing was paired.")
+                    return
+                }
+            } else if (pairOnConnect) {
+                pairOnConnect = false
+                queue.trySend(Command.RequestPairing)
+            }
+        } else {
+            invite = null
+            pairOnConnect = false
+        }
 
         suspend fun send(packet: Packet) = withContext(Dispatchers.IO) { session.send(packet) }
         mirrorSender = { packet -> session.send(packet) }
@@ -1427,6 +1476,10 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
                     is Event.Cmd -> when (event.command) {
                         Command.RequestPairing -> if (mutableState.value is LinkState.NeedsPairing) {
                             val body = JSONObject().put("action", "request").put("deviceName", deviceName)
+                            invite?.let {
+                                body.put("token", it.token)
+                                invite = null
+                            }
                             send(Packet.create("orbit.pair", body))
                             code = Pairing.verificationCode(identity.fingerprint, peer.fingerprint)
                             mutableState.value = LinkState.Pairing(peer, code, youAccepted = false, peerAccepted = false)

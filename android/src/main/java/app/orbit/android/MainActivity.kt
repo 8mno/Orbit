@@ -70,6 +70,12 @@ class MainActivity : ComponentActivity() {
                 val stream = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
                 if (stream != null) controller.shareFiles(listOf(stream)) else controller.offerSharedText(intent.getStringExtra(Intent.EXTRA_TEXT))
             }
+            Intent.ACTION_VIEW -> {
+                // A scanned pairing code from this PC's Orbit window opens as orbit://pair?...
+                val link = intent.dataString ?: return
+                val invite = app.orbit.android.link.PairInvite.parse(link)
+                if (invite != null) controller.connectWithInvite(invite) else controller.reportPairLinkProblem()
+            }
             Intent.ACTION_SEND_MULTIPLE -> {
                 val streams = IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
                 if (!streams.isNullOrEmpty()) controller.shareFiles(streams)

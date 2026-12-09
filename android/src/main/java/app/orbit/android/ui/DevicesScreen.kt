@@ -81,6 +81,14 @@ fun DevicesScreen(controller: LinkController, state: LinkState, nav: Nav) {
         else -> Unit
     }
 
+    discovered.filter { it.pairing }.forEach { device ->
+        OrbitCard {
+            SectionTitle("${device.name} is ready to pair")
+            Muted("Someone opened pairing on this PC. Tap Pair, then confirm the matching code on both screens.")
+            Button(enabled = idle, onClick = { controller.connectToPair(device.host, device.port) }, modifier = Modifier.fillMaxWidth()) { Text("Pair") }
+        }
+    }
+
     OrbitCard {
         SectionTitle("Paired devices")
         if (paired.isEmpty()) {
@@ -119,6 +127,18 @@ fun DevicesScreen(controller: LinkController, state: LinkState, nav: Nav) {
                 }
             }
         }
+        var link by rememberSaveable { mutableStateOf("") }
+        Muted("Pairing from the PC: scan the code in the PC's Orbit window with your camera, or paste its link here.")
+        OutlinedTextField(
+            value = link,
+            onValueChange = { link = it },
+            label = { Text("Pairing link") },
+            singleLine = true,
+            enabled = idle,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        val parsed = remember(link) { app.orbit.android.link.PairInvite.parse(link) }
+        Button(enabled = idle && parsed != null, onClick = { parsed?.let(controller::connectWithInvite) }) { Text("Pair with this link") }
         TextButton(onClick = { manual = !manual }) { Text(if (manual) "Hide manual address" else "Enter address manually", color = OrbitColors.AccentLight) }
         if (manual) {
             OutlinedTextField(

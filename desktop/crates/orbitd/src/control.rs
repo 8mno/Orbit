@@ -373,6 +373,11 @@ pub fn execute(state: &State, command: &str) -> String {
         (Some("status"), None, None) => {
             serde_json::to_string(&state.status()).unwrap_or_else(|e| error(&e.to_string()))
         }
+        (Some("pair-start"), None, None) => answer(state.start_invite().map(|_| ())),
+        (Some("pair-stop"), None, None) => {
+            state.end_invite();
+            ok()
+        }
         (Some("accept"), None, None) => answer(state.decide(true)),
         (Some("reject"), None, None) => answer(state.decide(false)),
         (Some("remote-enable"), None, None) => {

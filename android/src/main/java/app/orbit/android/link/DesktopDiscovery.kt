@@ -9,7 +9,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withTimeoutOrNull
 
-data class DiscoveredDesktop(val name: String, val host: String, val port: Int, val deviceId: String? = null)
+data class DiscoveredDesktop(val name: String, val host: String, val port: Int, val deviceId: String? = null, val pairing: Boolean = false)
 
 /** Discovers Orbit desktop daemons advertised as _orbit._tcp on the local network. */
 class DesktopDiscovery(context: Context) {
@@ -44,7 +44,8 @@ class DesktopDiscovery(context: Context) {
                         val address = info.host
                         if (address != null && info.port in 1..65535) {
                             val id = info.attributes["id"]?.toString(Charsets.UTF_8)
-                            val item = DiscoveredDesktop(info.serviceName, address.hostAddress ?: return, info.port, id)
+                            val ready = info.attributes["pair"]?.toString(Charsets.UTF_8) == "1"
+                            val item = DiscoveredDesktop(info.serviceName, address.hostAddress ?: return, info.port, id, ready)
                             mutableDevices.value = (mutableDevices.value.filterNot { it.name == item.name } + item)
                         }
                         synchronized(this@DesktopDiscovery) { resolving.remove(info.serviceName) }

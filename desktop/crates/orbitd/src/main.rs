@@ -83,7 +83,7 @@ async fn run() -> Result<(), BoxError> {
     let state = Arc::new(State::new(identity, device_name(), port, trust));
     tokio::spawn(orbitd::features::keep_timezone_fresh(state.clone()));
     let mut mdns = Mdns::default();
-    let mut mdns_tick = tokio::time::interval(Duration::from_secs(15));
+    let mut mdns_tick = tokio::time::interval(Duration::from_secs(3));
 
     let listener = TcpListener::bind(("0.0.0.0", port)).await?;
     let socket_path = paths::control_socket_path();
@@ -159,6 +159,8 @@ async fn run() -> Result<(), BoxError> {
 struct Mdns {
     daemon: Option<ServiceDaemon>,
     address: Option<IpAddr>,
+    /// Whether the advertisement says "ready to pair".
+    inviting: bool,
     failure_reported: bool,
 }
 
@@ -167,7 +169,8 @@ impl Mdns {
         let Ok(address) = local_ip_address::local_ip() else {
             return;
         };
-        if self.address == Some(address) {
+        let inviting = state.invite_active();
+        if self.address == Some(address) && self.inviting == inviting {
             return;
         }
         self.stop();
@@ -176,6 +179,7 @@ impl Mdns {
                 eprintln!("orbitd: advertising on {address}");
                 self.daemon = Some(daemon);
                 self.address = Some(address);
+                self.inviting = inviting;
                 self.failure_reported = false;
             }
             Err(error) => {
@@ -199,6 +203,11 @@ fn register_service(state: &State, address: IpAddr) -> Result<ServiceDaemon, Str
     let daemon = ServiceDaemon::new().map_err(|e| e.to_string())?;
     let device_id = state.identity.device_id();
     let host = format!("orbit-{}.local.", &device_id[..8]);
+    let mut properties = vec![("protocol", "1"), ("id", device_id.as_str())];
+    if state.invite_active() {
+        // Phones on the network offer to pair while the user has the pairing window open.
+        properties.push(("pair", "1"));
+    }
     // The id lets a paired phone find this desktop again after its IP address changes.
     let service = ServiceInfo::new(
         "_orbit._tcp.local.",
@@ -206,7 +215,7 @@ fn register_service(state: &State, address: IpAddr) -> Result<ServiceDaemon, Str
         &host,
         address,
         state.port,
-        &[("protocol", "1"), ("id", device_id.as_str())][..],
+        &properties[..],
     )
     .map_err(|e| e.to_string());
     let result = service.and_then(|service| daemon.register(service).map_err(|e| e.to_string()));

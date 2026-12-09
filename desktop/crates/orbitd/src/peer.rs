@@ -129,7 +129,17 @@ where
             match packet.kind.as_str() {
                 "orbit.pair" if packet.body["action"] == "request" => {
                     let name = sanitize_name(packet.body["deviceName"].as_str().unwrap_or(""));
-                    if run_pairing(state, stream, &mut reader, fingerprint, &name).await? {
+                    let token = packet.body["token"].as_str().map(str::to_string);
+                    if run_pairing(
+                        state,
+                        stream,
+                        &mut reader,
+                        fingerprint,
+                        &name,
+                        token.as_deref(),
+                    )
+                    .await?
+                    {
                         trusted = true;
                         state.register_connection(device_id.clone(), outbound_tx.clone());
                         send_desktop_status(state, stream).await?;
@@ -665,6 +675,7 @@ async fn run_pairing<S>(
     reader: &mut PacketReader,
     fingerprint: &str,
     name: &str,
+    token: Option<&str>,
 ) -> Result<bool, BoxError>
 where
     S: AsyncRead + AsyncWrite + Unpin,
@@ -674,11 +685,18 @@ where
         return Ok(false);
     };
     let _guard = PendingGuard(state.clone());
-    eprintln!("orbitd: pairing requested by {name}, code {code}; run `orbitctl accept` or `orbitctl reject`");
-    tokio::spawn(crate::notification::notify_local(
-        "Orbit pairing request".to_string(),
-        format!("{name} wants to pair. Code {code}. Open Orbit to accept or reject."),
-    ));
+    // A phone that scanned this PC's QR code carries the one-time token, which stands in for the click.
+    let invited = token.is_some_and(|token| state.use_invite(token));
+    if invited {
+        eprintln!("orbitd: {name} pairs with an invitation, code {code}");
+        let _ = state.decide(true);
+    } else {
+        eprintln!("orbitd: pairing requested by {name}, code {code}; run `orbitctl accept` or `orbitctl reject`");
+        tokio::spawn(crate::notification::notify_local(
+            "Orbit pairing request".to_string(),
+            format!("{name} wants to pair. Code {code}. Open Orbit to accept or reject."),
+        ));
+    }
 
     let deadline = tokio::time::sleep(PAIRING_TIMEOUT);
     tokio::pin!(deadline);

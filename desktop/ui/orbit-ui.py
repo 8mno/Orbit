@@ -18,6 +18,7 @@ import tarfile
 import tempfile
 import threading
 import time
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -391,6 +392,43 @@ def restore_backup(directory, source, password):
             os.replace(temporary, target)
         return len(payload)
 # --- backup and restore (end) ---
+
+
+def lan_address():
+    """This computer's address on the local network, or None."""
+    probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        probe.connect(("192.0.2.1", 9))
+        return probe.getsockname()[0]
+    except OSError:
+        return None
+    finally:
+        probe.close()
+
+
+def pairing_link(host, port, fingerprint, token, name):
+    return "orbit://pair?" + urllib.parse.urlencode({"h": host, "p": port, "f": fingerprint, "t": token, "n": name})
+
+
+def qr_png(text):
+    """PNG bytes of a QR code for `text`, from python3-qrcode or the qrencode tool, or None when neither is installed."""
+    try:
+        import qrcode  # type: ignore
+        buffer = io.BytesIO()
+        qrcode.make(text, box_size=6, border=2).save(buffer, "PNG")
+        return buffer.getvalue()
+    except ImportError:
+        pass
+    except (OSError, ValueError):
+        return None
+    tool = shutil.which("qrencode")
+    if tool:
+        try:
+            result = subprocess.run([tool, "-t", "PNG", "-o", "-", "-s", "6", "-m", "2", text], capture_output=True, timeout=10, check=True)
+            return result.stdout
+        except (OSError, subprocess.SubprocessError):
+            return None
+    return None
 
 
 def installed_build():
@@ -1764,7 +1802,23 @@ class OrbitWindow(Gtk.Window):
         pairing = card(8)
         page.pack_start(pairing, False, False, 0)
         pairing.pack_start(label("Pair a new phone", "title"), False, False, 0)
-        pairing.pack_start(label("Open Orbit on your phone, go to Devices, and choose this computer. A matching code appears on both screens; accept it here when it does.", "muted", wrap=True), False, False, 0)
+        pairing.pack_start(label("Start pairing here and scan the code with your phone's camera. Orbit opens on the phone and pairs by itself. You can also open Orbit on the phone, go to Devices and choose this computer; a matching code then appears on both screens for you to accept.", "muted", wrap=True), False, False, 0)
+        self.invite_start = push_button("Start pairing", self.start_invite, "suggested-action", "phone-symbolic")
+        self.invite_start.set_halign(Gtk.Align.START)
+        pairing.pack_start(self.invite_start, False, False, 0)
+        self.invite_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        self.invite_box.set_no_show_all(True)
+        self.invite_image = Gtk.Image()
+        self.invite_box.pack_start(self.invite_image, False, False, 0)
+        self.invite_note = label("", "muted", wrap=True)
+        self.invite_box.pack_start(self.invite_note, False, False, 0)
+        self.invite_link = label("", "muted", wrap=True, selectable=True)
+        self.invite_box.pack_start(self.invite_link, False, False, 0)
+        cancel = push_button("Cancel", self.stop_invite)
+        cancel.set_halign(Gtk.Align.START)
+        self.invite_box.pack_start(cancel, False, False, 0)
+        pairing.pack_start(self.invite_box, False, False, 0)
+        self.invite_shown = None
 
     def build_share(self):
         page = self.new_page("share", "Share Link / Send Text")
@@ -2499,6 +2553,48 @@ class OrbitWindow(Gtk.Window):
         self.advanced_box.pack_start(value_row("Protocol", "Orbit Link {} · TCP port {}".format(status.get("protocolVersion", "?"), status.get("port", "?"))), False, False, 0)
         self.advanced_box.show_all()
 
+    def start_invite(self, _button):
+        self.run_action("pair-start")
+
+    def stop_invite(self, _button):
+        self.run_action("pair-stop")
+
+    def update_invite(self, status):
+        invite = status.get("invite")
+        if not invite:
+            self.invite_box.hide()
+            self.invite_start.set_sensitive(True)
+            self.invite_shown = None
+            return
+        self.invite_start.set_sensitive(False)
+        host = lan_address()
+        if host is None:
+            self.invite_note.set_text("This computer has no network address to share. Connect to your Wi-Fi first.")
+        else:
+            link = pairing_link(host, status.get("port", 17160), status.get("fingerprint", ""), invite.get("token", ""), status.get("deviceName", "PC"))
+            if link != self.invite_shown:
+                self.invite_shown = link
+                data = qr_png(link)
+                pixbuf = None
+                if data:
+                    loader = GdkPixbuf.PixbufLoader.new_with_type("png")
+                    try:
+                        loader.write(data)
+                    finally:
+                        loader.close()
+                    pixbuf = loader.get_pixbuf()
+                self.invite_has_qr = pixbuf is not None
+                if pixbuf is not None:
+                    self.invite_image.set_from_pixbuf(pixbuf)
+                    self.invite_link.set_text(link)
+                else:
+                    self.invite_link.set_text(link + "\n\nInstall qrencode (sudo apt install qrencode) to see this as a code you can scan.")
+            self.invite_note.set_text("Scan with your phone's camera. Open for {} more seconds, one phone at a time.".format(invite.get("secondsLeft", 0)))
+        self.invite_box.set_no_show_all(False)
+        self.invite_box.show_all()
+        if not getattr(self, "invite_has_qr", False):
+            self.invite_image.hide()
+
     def choose_phone(self, paired, connected):
         """The device Home shows and actions target: the one picked on Devices, else the first connected, else the first paired."""
         if not paired:
@@ -2629,6 +2725,7 @@ class OrbitWindow(Gtk.Window):
                 self.remote_label.set_text("Remote input from your phone is off.")
                 self.remote_button.set_label("Enable remote input")
 
+            self.update_invite(status)
             pending = status.get("pending")
             if pending:
                 self.pending_details.set_text(
