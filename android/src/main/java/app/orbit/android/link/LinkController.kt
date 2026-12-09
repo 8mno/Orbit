@@ -28,6 +28,7 @@ import app.orbit.android.phone.MediaMonitor
 import android.provider.OpenableColumns
 import app.orbit.android.core.Packet
 import app.orbit.android.core.Pairing
+import app.orbit.android.core.CLIPBOARD_IMAGE
 import app.orbit.android.core.SCREEN_FRAME
 import app.orbit.android.remote.OrbitRemoteControlService
 import java.io.File
@@ -1142,6 +1143,21 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
                                         .put("reason", "Clipboard exceeds 128 KiB")))
                                 }
                             }
+                            CLIPBOARD_IMAGE -> {
+                                val data = packet.payload
+                                val uri = if (allowClipboardFromPc && data != null) ClipboardImages.saveReceived(appContext, data) else null
+                                if (uri != null) {
+                                    val manager = appContext.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                    manager.setPrimaryClip(ClipData.newUri(appContext.contentResolver, "Orbit picture", uri))
+                                    mutableClipboardStatus.value = "Picture received from desktop"
+                                    send(Packet.create("orbit.clipboard.result", JSONObject().put("ok", true)))
+                                } else {
+                                    mutableClipboardStatus.value = "Could not take the desktop picture"
+                                    send(Packet.create("orbit.clipboard.result", JSONObject()
+                                        .put("ok", false)
+                                        .put("reason", if (allowClipboardFromPc) "The picture could not be read" else "Clipboard from the PC is turned off on the phone")))
+                                }
+                            }
                             "orbit.share.text" -> {
                                 val text = packet.body.optString("text")
                                 val peerName = (mutableState.value as? LinkState.Connected)?.peer?.deviceName ?: "your PC"
@@ -1505,9 +1521,18 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
 
                         Command.SendClipboard -> if (mutableState.value is LinkState.Connected) {
                             val manager = appContext.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                            val text = manager.primaryClip?.takeIf { it.itemCount > 0 }
-                                ?.getItemAt(0)?.coerceToText(appContext)?.toString()
-                            if (text == null) {
+                            val clip = manager.primaryClip?.takeIf { it.itemCount > 0 }
+                            val pictureUri = clip?.takeIf { it.description.hasMimeType("image/*") }?.getItemAt(0)?.uri
+                            val picture = pictureUri?.let { ClipboardImages.prepare(appContext, it) }
+                            val text = if (pictureUri == null) clip?.getItemAt(0)?.coerceToText(appContext)?.toString() else null
+                            if (pictureUri != null) {
+                                if (picture == null) {
+                                    mutableClipboardStatus.value = "This picture could not be read or shrunk below 1 MiB"
+                                } else {
+                                    send(Packet.clipboardImage(picture.bytes, picture.mime))
+                                    mutableClipboardStatus.value = "Sending picture…"
+                                }
+                            } else if (text == null) {
                                 mutableClipboardStatus.value = "Clipboard is empty"
                             } else if (text.toByteArray(Charsets.UTF_8).size > MAX_CLIPBOARD_BYTES) {
                                 mutableClipboardStatus.value = "Clipboard exceeds the 128 KiB limit"

@@ -12,10 +12,13 @@ const val DATA_PACKET = "orbit.file.data"
 const val MIRROR_FRAME = "orbit.mirror.frame"
 /** Packet type carrying one chunk of the PC's screen stream to the phone. */
 const val SCREEN_FRAME = "orbit.screen.frame"
+/** Packet type carrying one clipboard picture (PNG or JPEG) as raw bytes. */
+const val CLIPBOARD_IMAGE = "orbit.clipboard.image"
 const val MAX_PAYLOAD_SIZE = 1024 * 1024
 
 /** Whether packets of this type are followed by `body.size` raw bytes. */
-fun hasPayload(type: String): Boolean = type == DATA_PACKET || type == MIRROR_FRAME || type == SCREEN_FRAME
+fun hasPayload(type: String): Boolean =
+    type == DATA_PACKET || type == MIRROR_FRAME || type == SCREEN_FRAME || type == CLIPBOARD_IMAGE
 
 class PacketException(message: String) : Exception(message)
 
@@ -42,6 +45,15 @@ class Packet(val id: Long, val type: String, val body: JSONObject, val payload: 
                 bytes,
             )
         }
+
+        /** A clipboard picture: a JSON header line followed by the encoded image bytes. */
+        fun clipboardImage(data: ByteArray, mime: String): Packet =
+            Packet(
+                System.currentTimeMillis(),
+                CLIPBOARD_IMAGE,
+                JSONObject().put("size", data.size).put("mime", mime),
+                data,
+            )
 
         /** One piece of the mirrored screen: [config] holds codec setup, otherwise a frame. */
         fun frame(data: ByteArray, key: Boolean, config: Boolean, presentationUs: Long): Packet =

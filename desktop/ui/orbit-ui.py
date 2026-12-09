@@ -1579,10 +1579,14 @@ class OrbitWindow(Gtk.Window):
         button = push_button("Send clipboard", lambda _b: self.require_target(lambda i, _n: self.send_clipboard(i)), "suggested-action", "edit-paste-symbolic")
         button.set_halign(Gtk.Align.START)
         send.pack_start(button, False, False, 0)
+        picture = push_button("Send copied picture", lambda _b: self.require_target(lambda i, _n: self.send_clipboard_image(i)), None, "image-x-generic-symbolic")
+        picture.set_halign(Gtk.Align.START)
+        send.pack_start(picture, False, False, 0)
+        send.pack_start(label("Copy a picture (a screenshot, say), then send it. Pictures up to 1 MiB, PNG or JPEG.", "muted", wrap=True), False, False, 0)
         info = card(8)
         page.pack_start(info, False, False, 0)
         info.pack_start(label("How it works", "title"), False, False, 0)
-        info.pack_start(label("Android lets an app read the clipboard only while it is on screen, so the phone sends its clipboard on request from the Orbit app. Only text is synced.", "muted", wrap=True), False, False, 0)
+        info.pack_start(label("Android lets an app read the clipboard only while it is on screen, so the phone sends its clipboard on request from the Orbit app. Text and pictures are synced.", "muted", wrap=True), False, False, 0)
         history = card(8)
         page.pack_start(history, False, False, 0)
         history.pack_start(label("Clipboard history", "title"), False, False, 0)
@@ -1825,7 +1829,7 @@ class OrbitWindow(Gtk.Window):
         body.pack_start(button, False, False, 0)
 
     FEATURE_SWITCHES = [
-        ("clipboardFromPhone", "Clipboard from the phone", "Let the phone put text on this computer's clipboard."),
+        ("clipboardFromPhone", "Clipboard from the phone", "Let the phone put text and pictures on this computer's clipboard."),
         ("notificationsFromPhone", "Phone notifications", "Show the phone's notifications on this desktop."),
         ("filesFromPhone", "Receive files from the phone", "Turn off to refuse every file the phone sends."),
         ("textFromPhone", "Receive shared text and links", "Text and links shared from the phone's share sheet."),
@@ -2765,6 +2769,13 @@ class OrbitWindow(Gtk.Window):
             "send-clipboard " + device_id,
             "Sending clipboard…",
             "Clipboard sent.",
+        )
+
+    def send_clipboard_image(self, device_id):
+        self.run_in_background(
+            "send-clipboard-image " + device_id,
+            "Sending picture…",
+            "Picture sent.",
         )
 
     def confirm_unpair(self, device_id, name):

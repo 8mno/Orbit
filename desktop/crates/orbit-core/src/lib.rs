@@ -12,7 +12,7 @@ pub use control::{
     PendingPairing, PhoneMediaStatus, QuietHours, ScreenShareStatus, StatusReply, TransferProgress,
 };
 pub use packet::{
-    has_payload, Error, Packet, DATA_PACKET, MAX_PAYLOAD_SIZE, MIRROR_FRAME, PROTOCOL_VERSION,
-    SCREEN_FRAME,
+    has_payload, Error, Packet, CLIPBOARD_IMAGE, DATA_PACKET, MAX_PAYLOAD_SIZE, MIRROR_FRAME,
+    PROTOCOL_VERSION, SCREEN_FRAME,
 };
 pub use reader::{PacketReader, MAX_PACKET_SIZE};
