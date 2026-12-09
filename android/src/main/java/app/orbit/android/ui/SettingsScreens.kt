@@ -55,6 +55,7 @@ fun SettingsHomeScreen(nav: Nav) {
         NavRow("Notifications", "Choose which alerts Orbit shows", Icons.Filled.Notifications, { nav.open("settings/notifications") })
         NavRow("Permissions", "What Orbit needs to keep connected", Icons.Filled.Check, { nav.open("settings/permissions") })
         NavRow("Privacy", "Network scope, forget devices", Icons.Filled.Lock, { nav.open("settings/privacy") })
+        NavRow("Backup", "Save pairing and settings to a file", Icons.Filled.Lock, { nav.open("settings/backup") })
         NavRow("Updates", "Version and automatic checks", Icons.Filled.Refresh, { nav.open("settings/updates") })
         NavRow("Advanced", "Identity and connection details", Icons.Filled.Person, { nav.open("settings/advanced") })
         NavRow("Setup guide", "Walk through the permissions again", Icons.Filled.Check, { nav.open("guide") })
@@ -282,6 +283,7 @@ fun SettingsPageScreen(id: String, controller: LinkController, setup: SetupStatu
                 )
             }
         }
+        "backup" -> BackupScreen(controller, nav)
         "privacy" -> {
             ScreenHeader("Privacy", nav.back)
             var confirm by rememberSaveable { mutableStateOf(false) }

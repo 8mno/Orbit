@@ -2,6 +2,7 @@
 """Lightweight GTK3 control window for the Orbit local-network daemon."""
 
 import hashlib
+import io
 import json
 import math
 import os
@@ -13,6 +14,8 @@ import socket
 import stat
 import subprocess
 import sys
+import tarfile
+import tempfile
 import threading
 import time
 import urllib.request
@@ -282,6 +285,112 @@ def config_dir():
         return Path(override)
     base = os.environ.get("XDG_CONFIG_HOME") or os.path.join(os.path.expanduser("~"), ".config")
     return Path(base) / "orbit"
+
+
+# --- backup and restore (begin) ---
+BACKUP_FILES = (
+    "identity-cert.der",
+    "identity-key.der",
+    "trusted.json",
+    "features.json",
+    "quiet-hours.json",
+    "settings.json",
+    "device-name",
+)
+BACKUP_MANIFEST = "orbit-backup.json"
+BACKUP_MAX_FILE = 20 * 1024 * 1024
+OPENSSL_CIPHER = ["enc", "-aes-256-cbc", "-pbkdf2", "-iter", "200000", "-salt"]
+
+
+def backup_member_allowed(name):
+    if name in BACKUP_FILES or name == BACKUP_MANIFEST:
+        return True
+    parts = name.split("/")
+    return len(parts) == 2 and parts[0] == "photos" and parts[1] not in ("", ".", "..") and "\\" not in parts[1]
+
+
+def run_openssl(arguments, password):
+    environment = dict(os.environ, ORBIT_BACKUP_PASSWORD=password)
+    result = subprocess.run(
+        ["openssl"] + OPENSSL_CIPHER + arguments + ["-pass", "env:ORBIT_BACKUP_PASSWORD"],
+        env=environment, capture_output=True, timeout=60, check=False,
+    )
+    return result.returncode == 0
+
+
+def create_backup(directory, destination, password):
+    """Writes the settings, pairing and identity in `directory` to an encrypted file. Returns how many files it holds."""
+    if not password:
+        raise ValueError("Choose a password for the backup.")
+    if shutil.which("openssl") is None:
+        raise RuntimeError("openssl is not installed. Install it with: sudo apt install openssl")
+    directory = Path(directory)
+    with tempfile.TemporaryDirectory() as work:
+        archive = Path(work) / "backup.tar.gz"
+        count = 0
+        with tarfile.open(archive, "w:gz") as tar:
+            manifest = json.dumps({"format": 1, "kind": "desktop"}).encode()
+            info = tarfile.TarInfo(BACKUP_MANIFEST)
+            info.size = len(manifest)
+            tar.addfile(info, io.BytesIO(manifest))
+            for name in BACKUP_FILES:
+                path = directory / name
+                if path.is_file():
+                    tar.add(path, arcname=name, recursive=False)
+                    count += 1
+            photos = directory / "photos"
+            if photos.is_dir():
+                for path in sorted(photos.iterdir()):
+                    if path.is_file() and path.stat().st_size <= BACKUP_MAX_FILE:
+                        tar.add(path, arcname="photos/" + path.name, recursive=False)
+                        count += 1
+        if not (directory / "identity-key.der").is_file():
+            raise RuntimeError("There is no Orbit identity to back up yet. Start Orbit once first.")
+        destination = Path(destination)
+        if not run_openssl(["-in", str(archive), "-out", str(destination)], password):
+            raise RuntimeError("openssl could not encrypt the backup.")
+        os.chmod(destination, 0o600)
+        return count
+
+
+def restore_backup(directory, source, password):
+    """Replaces the files in `directory` with the ones from an encrypted backup. Returns how many files were restored."""
+    if shutil.which("openssl") is None:
+        raise RuntimeError("openssl is not installed. Install it with: sudo apt install openssl")
+    directory = Path(directory)
+    with tempfile.TemporaryDirectory() as work:
+        archive = Path(work) / "backup.tar.gz"
+        if not run_openssl(["-d", "-in", str(source), "-out", str(archive)], password):
+            raise ValueError("Wrong password, or this is not an Orbit backup.")
+        try:
+            with tarfile.open(archive, "r:gz") as tar:
+                members = tar.getmembers()
+                names = [member.name for member in members]
+                if BACKUP_MANIFEST not in names:
+                    raise ValueError("This is not an Orbit desktop backup.")
+                payload = {}
+                for member in members:
+                    if member.name == BACKUP_MANIFEST:
+                        continue
+                    if not member.isreg() or not backup_member_allowed(member.name) or member.size > BACKUP_MAX_FILE:
+                        raise ValueError("The backup contains something unexpected ({}).".format(member.name))
+                    payload[member.name] = tar.extractfile(member).read()
+        except (tarfile.TarError, EOFError, OSError) as error:
+            raise ValueError("Wrong password, or this is not an Orbit backup.") from error
+        if "identity-key.der" not in payload or "identity-cert.der" not in payload:
+            raise ValueError("The backup has no identity, so it cannot restore pairing.")
+        directory.mkdir(parents=True, exist_ok=True)
+        os.chmod(directory, 0o700)
+        for name, data in payload.items():
+            target = directory / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            temporary = target.with_name(target.name + ".restoring")
+            fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "wb") as handle:
+                handle.write(data)
+            os.replace(temporary, target)
+        return len(payload)
+# --- backup and restore (end) ---
 
 
 def installed_build():
@@ -1721,6 +1830,7 @@ class OrbitWindow(Gtk.Window):
             ("notifications", "Notifications", self.settings_notifications),
             ("privacy", "Privacy", self.settings_privacy),
             ("updates", "Updates", self.settings_updates),
+            ("backup", "Backup", self.settings_backup),
             ("advanced", "Advanced", self.settings_advanced),
         ]
         rows = {}
@@ -1941,6 +2051,81 @@ class OrbitWindow(Gtk.Window):
         forget = push_button("Forget all paired devices…", self.forget_all, "destructive-action")
         forget.set_halign(Gtk.Align.START)
         body.pack_start(forget, False, False, 0)
+
+    def settings_backup(self, body):
+        body.pack_start(label("Keep your pairing and settings in one password-protected file. After a reinstall, restore it and your phone connects again without pairing.", "muted", wrap=True), False, False, 0)
+        body.pack_start(label("The file contains this computer's private key. Keep it somewhere safe and use a password you will remember.", "muted", wrap=True), False, False, 0)
+        self.backup_password = Gtk.Entry()
+        self.backup_password.set_visibility(False)
+        self.backup_password.set_placeholder_text("Backup password")
+        body.pack_start(self.backup_password, False, False, 0)
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        create = push_button("Create backup…", self.create_backup_clicked, "suggested-action")
+        restore = push_button("Restore backup…", self.restore_backup_clicked)
+        row.pack_start(create, False, False, 0)
+        row.pack_start(restore, False, False, 0)
+        body.pack_start(row, False, False, 0)
+        body.pack_start(label("Phone side: Settings, Backup in the Orbit app. A phone backup restores that phone's pairing; this one restores the PC's.", "muted", wrap=True), False, False, 0)
+
+    def choose_backup_file(self, save):
+        dialog = Gtk.FileChooserDialog(
+            title="Save backup" if save else "Choose a backup",
+            transient_for=self,
+            action=Gtk.FileChooserAction.SAVE if save else Gtk.FileChooserAction.OPEN,
+        )
+        dialog.add_buttons("Cancel", Gtk.ResponseType.CANCEL, "Save" if save else "Open", Gtk.ResponseType.OK)
+        if save:
+            dialog.set_current_name("orbit-pc-{}.orbitbackup".format(time.strftime("%Y%m%d")))
+            dialog.set_do_overwrite_confirmation(True)
+        response = dialog.run()
+        chosen = dialog.get_filename() if response == Gtk.ResponseType.OK else None
+        dialog.destroy()
+        return chosen
+
+    def create_backup_clicked(self, _button):
+        password = self.backup_password.get_text()
+        if not password:
+            self.set_notice("Type a password for the backup first.")
+            return
+        destination = self.choose_backup_file(True)
+        if not destination:
+            return
+        try:
+            count = create_backup(config_dir(), destination, password)
+        except (OSError, RuntimeError, ValueError) as error:
+            self.set_notice("Backup failed: {}".format(error))
+            return
+        self.set_notice("Backup saved ({} files).".format(count))
+
+    def restore_backup_clicked(self, _button):
+        password = self.backup_password.get_text()
+        if not password:
+            self.set_notice("Type the backup's password first.")
+            return
+        source = self.choose_backup_file(False)
+        if not source:
+            return
+        dialog = Gtk.MessageDialog(
+            transient_for=self,
+            flags=Gtk.DialogFlags.MODAL,
+            message_type=Gtk.MessageType.QUESTION,
+            buttons=Gtk.ButtonsType.YES_NO,
+            text="Restore this backup?",
+        )
+        dialog.format_secondary_text("This replaces this computer's pairing, identity and settings with the ones in the backup. Orbit's background service restarts.")
+        response = dialog.run()
+        dialog.destroy()
+        if response != Gtk.ResponseType.YES:
+            return
+        try:
+            count = restore_backup(config_dir(), source, password)
+        except (OSError, RuntimeError, ValueError) as error:
+            self.set_notice("Restore failed: {}".format(error))
+            return
+        self.restart_daemon()
+        self.settings = load_settings()
+        self.set_notice("Restored {} files. Your phone reconnects by itself.".format(count))
+        self.refresh()
 
     def settings_updates(self, body):
         body.pack_start(value_row("Installed version", installed_version_label(), False), False, False, 0)

@@ -224,7 +224,7 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
     }
 
     private val identityDeferred: Deferred<Result<Identity>> =
-        scope.async(Dispatchers.IO, start = CoroutineStart.LAZY) { runCatching { Identity.loadOrCreate() } }
+        scope.async(Dispatchers.IO, start = CoroutineStart.LAZY) { runCatching { Identity.loadOrCreate(appContext) } }
 
     private val mutableState = MutableStateFlow<LinkState>(LinkState.Idle)
     val state: StateFlow<LinkState> = mutableState.asStateFlow()
