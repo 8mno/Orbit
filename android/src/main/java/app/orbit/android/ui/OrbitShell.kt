@@ -81,6 +81,9 @@ fun OrbitShell(controller: LinkController) {
         controller.autoConnect()
         (context.applicationContext as app.orbit.android.OrbitApp).updates.checkIfDue()
     }
+    LaunchedEffect(Unit) {
+        if (!controller.guideDone && controller.trust.all().isEmpty()) page = "guide"
+    }
     val sharedText by controller.sharedText.collectAsState()
     LaunchedEffect(sharedText) { if (sharedText != null) page = "share" }
     val openFiles by controller.openFilesRequest.collectAsState()
@@ -185,6 +188,7 @@ fun OrbitShell(controller: LinkController) {
                     page == "notifications" -> NotificationsScreen(state, setup, nav)
                     page == "remote" -> RemoteScreen(controller, state, setup, nav)
                     page == "pcscreen" -> PcScreenScreen(controller, state, nav)
+                    page == "guide" -> OnboardingScreen(controller, setup, nav)
                     page == "share" -> ShareScreen(controller, state, nav)
                     page.startsWith("device/") -> DeviceDetailScreen(controller, state, page.removePrefix("device/"), nav)
                     page == "settings" -> SettingsHomeScreen(nav)

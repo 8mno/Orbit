@@ -29,6 +29,9 @@ pub struct DeviceStatus {
     pub charging: Option<bool>,
     pub storage_total_bytes: Option<u64>,
     pub storage_free_bytes: Option<u64>,
+    /// Hardware addresses of the network cards, so a phone can wake this computer with Wake-on-LAN.
+    #[serde(default)]
+    pub mac_addresses: Vec<String>,
     pub updated_at: u64,
 }
 

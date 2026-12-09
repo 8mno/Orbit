@@ -211,6 +211,8 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
                     logActivity(ActivityKind.Connection, "Connected to ${current.peer.deviceName}")
                     mediaMonitor.resend()
                     flushQueuedShares()
+                    if (pcScreenWanted != null) resumePcScreen(500L)
+                    mutableWakeStatus.value = null
                 } else if (!connected && wasConnected) {
                     if (notifyConnection) notifier.notify("Orbit disconnected", "Reconnecting automatically when the desktop is reachable", ActivityNotifier.CONNECTION_SLOT)
                     logActivity(ActivityKind.Connection, "Disconnected")
@@ -249,6 +251,11 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
     val remoteDeviceStatus: StateFlow<RemoteDeviceStatus?> = mutableRemoteDeviceStatus.asStateFlow()
     private val mutableRemoteControlStatus = MutableStateFlow<String?>(null)
     val remoteControlStatus: StateFlow<String?> = mutableRemoteControlStatus.asStateFlow()
+
+    /** Set once the first-run guide has been shown, so it only opens by itself the first time. */
+    var guideDone: Boolean
+        get() = prefs.getBoolean("guideDone", false)
+        set(value) = prefs.edit().putBoolean("guideDone", value).apply()
 
     val lastHost: String get() = prefs.getString("host", "") ?: ""
     val lastPort: String get() = prefs.getString("port", "17160") ?: "17160"
@@ -461,6 +468,30 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
 
     val quiet = QuietMode(appContext)
 
+    private val mutableCanWake = MutableStateFlow(!prefs.getString("wolMacs", "").isNullOrEmpty())
+    /** True once the PC has told this phone its network card addresses, which Wake-on-LAN needs. */
+    val canWake: StateFlow<Boolean> = mutableCanWake.asStateFlow()
+    private val mutableWakeStatus = MutableStateFlow<String?>(null)
+    val wakeStatus: StateFlow<String?> = mutableWakeStatus.asStateFlow()
+
+    /** Sends the Wake-on-LAN signal to the paired PC. */
+    fun wakePc() {
+        val macs = (prefs.getString("wolMacs", "") ?: "").split(',').filter(WakeOnLan::isValidMac)
+        if (macs.isEmpty()) {
+            mutableWakeStatus.value = "Connect to your PC once first, so Orbit learns how to wake it."
+            return
+        }
+        mutableWakeStatus.value = "Sending the wake signal…"
+        scope.launch(Dispatchers.IO) {
+            val sent = runCatching { WakeOnLan.send(appContext, macs) }.getOrDefault(0)
+            mutableWakeStatus.value = if (sent > 0) {
+                "Wake signal sent. If Wake-on-LAN is on in the PC's BIOS and in Orbit's settings, it starts in a few seconds."
+            } else {
+                "Could not send the wake signal. Check that this phone is on the same Wi-Fi as the PC."
+            }
+        }
+    }
+
     private val mutableRinging = MutableStateFlow(false)
     /** True while this phone rings because the PC asked to find it. */
     val ringing: StateFlow<Boolean> = mutableRinging.asStateFlow()
@@ -642,11 +673,29 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
 
     /** Asks the PC to start showing its screen; the answer arrives in [pcScreen]. */
     fun startPcScreen(maxSize: Int, fps: Int, kbps: Int) {
+        pcScreenWanted = Triple(maxSize, fps, kbps)
+        pcScreenRetries = 0
         mutablePcScreen.value = PcScreenState(state = "requested")
         post(Command.StartPcScreen(maxSize, fps, kbps))
     }
 
+    /** The settings of a PC screen session the user has not ended, so it can resume after a dropped connection. */
+    private var pcScreenWanted: Triple<Int, Int, Int>? = null
+    private var pcScreenRetries = 0
+
+    private fun resumePcScreen(delayMs: Long) {
+        val wanted = pcScreenWanted ?: return
+        scope.launch {
+            delay(delayMs)
+            if (pcScreenWanted == wanted && mutableState.value is LinkState.Connected) {
+                mutablePcScreen.value = PcScreenState(state = "requested")
+                post(Command.StartPcScreen(wanted.first, wanted.second, wanted.third))
+            }
+        }
+    }
+
     fun stopPcScreen() {
+        pcScreenWanted = null
         post(Command.StopPcScreen)
         mutablePcScreen.value = PcScreenState()
         screenDecoder.reset()
@@ -979,6 +1028,13 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
                                 val charging = if (packet.body.isNull("charging")) null else packet.body.optBoolean("charging")
                                 val total = packet.body.optLong("storageTotalBytes", -1).takeIf { it >= 0 }
                                 val free = packet.body.optLong("storageFreeBytes", -1).takeIf { it >= 0 }
+                                val macs = packet.body.optJSONArray("macAddresses")?.let { array ->
+                                    (0 until array.length()).map { array.optString(it) }.filter(WakeOnLan::isValidMac)
+                                }.orEmpty()
+                                if (macs.isNotEmpty() && trust.isTrusted(peer.fingerprint)) {
+                                    prefs.edit().putString("wolMacs", macs.take(4).joinToString(",")).apply()
+                                    mutableCanWake.value = true
+                                }
                                 mutableRemoteDeviceStatus.value = RemoteDeviceStatus(
                                     deviceId = packet.body.optString("deviceId"),
                                     deviceName = packet.body.optString("deviceName"),
@@ -1040,6 +1096,14 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
                                     message = packet.body.optString("message").take(200),
                                 )
                                 if (state.state == "started") screenDecoder.configure(state.width, state.height) else screenDecoder.reset()
+                                when (state.state) {
+                                    "started" -> pcScreenRetries = 0
+                                    "denied" -> pcScreenWanted = null
+                                    "stopped", "error" -> if (pcScreenWanted != null && pcScreenRetries < 3) {
+                                        pcScreenRetries++
+                                        resumePcScreen(2_000L)
+                                    }
+                                }
                                 mutablePcScreen.value = state
                             }
                             SCREEN_FRAME -> packet.payload?.let { screenDecoder.feed(it, packet.body.optBoolean("key")) }

@@ -90,6 +90,12 @@ fun HomeScreen(
         if (connected == null) {
             val (text, _) = stateSummary(state)
             Muted("$text. Orbit reconnects to your PC automatically when it is on the same Wi-Fi.")
+            val canWake by controller.canWake.collectAsState()
+            val wakeStatus by controller.wakeStatus.collectAsState()
+            if (canWake) {
+                SecondaryButton("Wake PC", { controller.wakePc() })
+                wakeStatus?.let { Muted(it) }
+            }
         } else {
             val peerPhoto = remember(version, connected.peer.deviceId) { controller.photos.peer(connected.peer.deviceId) }
             Row(
