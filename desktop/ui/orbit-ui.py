@@ -1963,9 +1963,62 @@ class OrbitWindow(Gtk.Window):
         self.advanced_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
         body.pack_start(self.advanced_box, False, False, 0)
         body.pack_start(value_row("Data folder", str(config_dir())), False, False, 0)
+        body.pack_start(label("Wake-on-LAN", "title"), False, False, 0)
+        body.pack_start(label("Lets your phone switch this computer on when it is off or asleep. It also has to be enabled in the computer's BIOS/UEFI, and it works over a network cable, rarely over Wi-Fi.", "muted", wrap=True), False, False, 0)
+        self.wol_status = label("", "muted", wrap=True)
+        body.pack_start(self.wol_status, False, False, 0)
+        self.wol_button = push_button("Turn on Wake-on-LAN", self.enable_wake_on_lan)
+        self.wol_button.set_halign(Gtk.Align.START)
+        body.pack_start(self.wol_button, False, False, 0)
+        self.refresh_wol_status()
         diagnostics = push_button("Run diagnostics", self.run_diagnostics)
         diagnostics.set_halign(Gtk.Align.START)
         body.pack_start(diagnostics, False, False, 0)
+
+    def wired_connection(self):
+        """Name of the active wired NetworkManager connection, or None."""
+        try:
+            out = subprocess.run(["nmcli", "-t", "-f", "NAME,TYPE", "connection", "show", "--active"],
+                                 capture_output=True, text=True, timeout=5).stdout
+        except (OSError, subprocess.SubprocessError):
+            return None
+        for line in out.splitlines():
+            name, _sep, kind = line.rpartition(":")
+            if kind == "802-3-ethernet" and name:
+                return name.replace("\\:", ":")
+        return None
+
+    def refresh_wol_status(self):
+        name = self.wired_connection()
+        self.wol_connection = name
+        if name is None:
+            self.wol_status.set_text("No active wired connection was found, so there is nothing to set up here. Wake-on-LAN needs a network cable.")
+            self.wol_button.set_sensitive(False)
+            return
+        try:
+            value = subprocess.run(["nmcli", "-g", "802-3-ethernet.wake-on-lan", "connection", "show", name],
+                                   capture_output=True, text=True, timeout=5).stdout.strip()
+        except (OSError, subprocess.SubprocessError):
+            value = ""
+        enabled = "magic" in value
+        self.wol_status.set_text("Connection \"{}\": Wake-on-LAN is {}.".format(name, "on" if enabled else "off"))
+        self.wol_button.set_sensitive(not enabled)
+
+    def enable_wake_on_lan(self, _button):
+        name = getattr(self, "wol_connection", None)
+        if not name:
+            return
+        try:
+            result = subprocess.run(["nmcli", "connection", "modify", name, "802-3-ethernet.wake-on-lan", "magic"],
+                                    capture_output=True, text=True, timeout=10)
+        except (OSError, subprocess.SubprocessError) as error:
+            self.show_error("Could not run nmcli: {}".format(error))
+            return
+        if result.returncode != 0:
+            self.show_error((result.stderr or "nmcli failed").strip())
+            return
+        self.set_notice("Wake-on-LAN is set. It takes effect the next time the network connects (or after a restart).")
+        self.refresh_wol_status()
 
     def forget_all(self, _button):
         if not self.paired_devices:

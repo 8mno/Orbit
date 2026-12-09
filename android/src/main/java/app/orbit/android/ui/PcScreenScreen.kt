@@ -1,5 +1,18 @@
 package app.orbit.android.ui
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.pm.ActivityInfo
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import androidx.compose.foundation.background
@@ -48,6 +61,7 @@ fun PcScreenScreen(controller: LinkController, state: LinkState, nav: Nav) {
     var quality by rememberSaveable { mutableStateOf(0) }
     var started by rememberSaveable { mutableStateOf(false) }
     var text by rememberSaveable { mutableStateOf("") }
+    var fullscreen by rememberSaveable { mutableStateOf(false) }
 
     DisposableEffect(Unit) {
         onDispose { controller.stopPcScreen() }
@@ -76,14 +90,22 @@ fun PcScreenScreen(controller: LinkController, state: LinkState, nav: Nav) {
     }
 
     when (screen.state) {
-        "started" -> PcScreenViewer(controller, screen.width, screen.height, screen.screenWidth, screen.screenHeight)
+        "started" -> {
+            if (fullscreen) {
+                OrbitCard { Muted("Showing full screen.") }
+                FullscreenPcScreen(controller, screen.width, screen.height, screen.screenWidth, screen.screenHeight) { fullscreen = false }
+            } else {
+                PcScreenViewer(controller, screen.width, screen.height, screen.screenWidth, screen.screenHeight, Modifier.fillMaxWidth())
+                SecondaryButton("Full screen", { fullscreen = true }, modifier = Modifier.fillMaxWidth())
+            }
+        }
         "denied", "stopped", "error" -> {
             ErrorBanner(screen.message.ifEmpty { "The PC stopped sharing its screen." }, "Try again", {
                 val chosen = PcQualities[quality]
                 controller.startPcScreen(chosen.maxSize, chosen.fps, chosen.kbps)
             })
         }
-        else -> OrbitCard { Muted("Waiting for the PC to start sharing its screen…") }
+        else -> OrbitCard { Muted(if (connected) "Waiting for the PC to start sharing its screen…" else "Waiting for your PC to reconnect. The screen comes back by itself.") }
     }
 
     var keyTab by rememberSaveable { mutableStateOf(0) }
@@ -120,7 +142,7 @@ fun PcScreenScreen(controller: LinkController, state: LinkState, nav: Nav) {
 }
 
 @Composable
-private fun PcScreenViewer(controller: LinkController, width: Int, height: Int, screenWidth: Int, screenHeight: Int) {
+private fun PcScreenViewer(controller: LinkController, width: Int, height: Int, screenWidth: Int, screenHeight: Int, modifier: Modifier) {
     if (width <= 0 || height <= 0 || screenWidth <= 0 || screenHeight <= 0) return
     var lastMove = 0L
 
@@ -131,8 +153,7 @@ private fun PcScreenViewer(controller: LinkController, width: Int, height: Int, 
     }
 
     Box(
-        modifier = Modifier
-            .fillMaxWidth()
+        modifier = modifier
             .aspectRatio(width.toFloat() / height)
             .background(OrbitColors.SurfaceRaised)
             .pointerInput(screenWidth, screenHeight) {
@@ -179,13 +200,51 @@ private fun PcScreenViewer(controller: LinkController, width: Int, height: Int, 
             modifier = Modifier.fillMaxSize(),
             factory = { context ->
                 SurfaceView(context).apply {
+                    keepScreenOn = true
                     holder.addCallback(object : SurfaceHolder.Callback {
                         override fun surfaceCreated(holder: SurfaceHolder) = controller.screenDecoder.attach(holder.surface)
                         override fun surfaceChanged(holder: SurfaceHolder, format: Int, w: Int, h: Int) = Unit
-                        override fun surfaceDestroyed(holder: SurfaceHolder) = controller.screenDecoder.detach()
+                        override fun surfaceDestroyed(holder: SurfaceHolder) = controller.screenDecoder.detach(holder.surface)
                     })
                 }
             },
         )
+    }
+}
+
+private fun Context.findActivity(): Activity? {
+    var current: Context? = this
+    while (current is ContextWrapper) {
+        if (current is Activity) return current
+        current = current.baseContext
+    }
+    return null
+}
+
+/** The PC screen on a black background that fills the display, turned to landscape, with the system bars hidden. */
+@Composable
+private fun FullscreenPcScreen(controller: LinkController, width: Int, height: Int, screenWidth: Int, screenHeight: Int, onExit: () -> Unit) {
+    Dialog(
+        onDismissRequest = onExit,
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+    ) {
+        val view = LocalView.current
+        val activity = view.context.findActivity()
+        DisposableEffect(Unit) {
+            val previous = activity?.requestedOrientation ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            if (width >= height) activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            val window = (view.parent as? DialogWindowProvider)?.window
+            val bars = window?.let { WindowInsetsControllerCompat(it, view) }
+            bars?.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            bars?.hide(WindowInsetsCompat.Type.systemBars())
+            onDispose {
+                bars?.show(WindowInsetsCompat.Type.systemBars())
+                activity?.requestedOrientation = previous
+            }
+        }
+        Box(modifier = Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
+            PcScreenViewer(controller, width, height, screenWidth, screenHeight, Modifier)
+            TextButton(onClick = onExit, modifier = Modifier.align(Alignment.TopEnd)) { Text("Exit") }
+        }
     }
 }

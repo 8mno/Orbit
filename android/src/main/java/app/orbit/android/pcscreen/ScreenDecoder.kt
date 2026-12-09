@@ -33,8 +33,10 @@ class ScreenDecoder {
         releaseCodec()
     }
 
+    /** Stops drawing on [target]; ignored when a different surface has been attached since. */
     @Synchronized
-    fun detach() {
+    fun detach(target: Surface? = null) {
+        if (target != null && target !== surface) return
         releaseCodec()
         surface = null
     }

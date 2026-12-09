@@ -53,6 +53,12 @@ PY
 )"
 if [[ -z $mirror_missing ]]; then ok "Phone screen mirroring (GStreamer)"; else missing "Phone screen mirroring (GStreamer)" "$mirror_missing"; fi
 if command -v ffmpeg >/dev/null 2>&1; then ok "Showing this screen on the phone (ffmpeg)"; else missing "Showing this screen on the phone (ffmpeg)" "ffmpeg"; fi
+if command -v nmcli >/dev/null 2>&1; then
+  wol_line="$(nmcli -t -f NAME,TYPE connection show --active 2>/dev/null | grep ':802-3-ethernet$' | head -n 1 | sed 's/:802-3-ethernet$//' || true)"
+  if [[ -n $wol_line ]]; then
+    if nmcli -g 802-3-ethernet.wake-on-lan connection show "$wol_line" 2>/dev/null | grep -q magic; then ok "Wake-on-LAN (connection $wol_line)"; else say "  [info]     Wake-on-LAN is off. Turn it on in Orbit > Settings > Advanced to wake this computer from the phone."; fi
+  fi
+fi
 if command -v xclip >/dev/null 2>&1; then ok "Clipboard sync (xclip)"; else missing "Clipboard sync (xclip)" "xclip"; fi
 if command -v xdotool >/dev/null 2>&1; then ok "Remote input from the phone (xdotool)"; else missing "Remote input from the phone (xdotool)" "xdotool"; fi
 if command -v notify-send >/dev/null 2>&1; then ok "Desktop notifications (notify-send)"; else missing "Desktop notifications (notify-send)" "libnotify-bin"; fi
