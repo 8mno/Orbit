@@ -17,13 +17,32 @@ pub const SCREEN_FRAME: &str = "orbit.screen.frame";
 /// Packet type carrying one clipboard picture (PNG or JPEG) as raw bytes.
 pub const CLIPBOARD_IMAGE: &str = "orbit.clipboard.image";
 
+/// Packet type carrying clipboard text too long for a JSON line, as raw UTF-8 bytes.
+pub const CLIPBOARD_TEXT: &str = "orbit.clipboard.text";
+
 /// Whether packets of this type are followed by `body.size` raw bytes.
 pub fn has_payload(kind: &str) -> bool {
-    kind == DATA_PACKET || kind == MIRROR_FRAME || kind == SCREEN_FRAME || kind == CLIPBOARD_IMAGE
+    kind == DATA_PACKET
+        || kind == MIRROR_FRAME
+        || kind == SCREEN_FRAME
+        || kind == CLIPBOARD_IMAGE
+        || kind == CLIPBOARD_TEXT
 }
 
-/// Largest raw payload accepted after a data packet header.
+/// Largest raw payload accepted after most data packet headers.
 pub const MAX_PAYLOAD_SIZE: usize = 1024 * 1024;
+
+/// Largest clipboard picture or text that is synced.
+pub const MAX_CLIPBOARD_PAYLOAD: usize = 10 * 1024 * 1024;
+
+/// The payload limit for packets of this type.
+pub fn max_payload(kind: &str) -> usize {
+    if kind == CLIPBOARD_IMAGE || kind == CLIPBOARD_TEXT {
+        MAX_CLIPBOARD_PAYLOAD
+    } else {
+        MAX_PAYLOAD_SIZE
+    }
+}
 
 #[derive(Debug)]
 pub enum Error {

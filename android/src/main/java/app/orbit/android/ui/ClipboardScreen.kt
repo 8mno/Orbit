@@ -21,7 +21,7 @@ fun ClipboardScreen(controller: LinkController, state: LinkState, nav: Nav) {
     if (!connected) ErrorBanner("Connect to your PC to sync the clipboard.", "Find devices", { nav.goTab(OrbitTab.Devices) }, warning = true)
     OrbitCard {
         SectionTitle("Send to PC")
-        Muted("Copy text or a picture on this phone, then send it. It lands in your PC's clipboard.")
+        Muted("Copy text or a picture (up to 10 MB) on this phone, then send it. It lands in your PC's clipboard.")
         Button(enabled = connected, onClick = { controller.sendClipboard() }, modifier = Modifier.fillMaxWidth()) {
             Text("Send clipboard")
         }

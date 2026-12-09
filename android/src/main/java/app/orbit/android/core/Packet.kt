@@ -14,11 +14,19 @@ const val MIRROR_FRAME = "orbit.mirror.frame"
 const val SCREEN_FRAME = "orbit.screen.frame"
 /** Packet type carrying one clipboard picture (PNG or JPEG) as raw bytes. */
 const val CLIPBOARD_IMAGE = "orbit.clipboard.image"
+/** Packet type carrying clipboard text too long for a JSON line, as raw UTF-8 bytes. */
+const val CLIPBOARD_TEXT = "orbit.clipboard.text"
 const val MAX_PAYLOAD_SIZE = 1024 * 1024
+/** Largest clipboard picture or text that is synced. */
+const val MAX_CLIPBOARD_PAYLOAD = 10 * 1024 * 1024
 
 /** Whether packets of this type are followed by `body.size` raw bytes. */
 fun hasPayload(type: String): Boolean =
-    type == DATA_PACKET || type == MIRROR_FRAME || type == SCREEN_FRAME || type == CLIPBOARD_IMAGE
+    type == DATA_PACKET || type == MIRROR_FRAME || type == SCREEN_FRAME || type == CLIPBOARD_IMAGE || type == CLIPBOARD_TEXT
+
+/** The payload limit for packets of this type. */
+fun maxPayload(type: String): Int =
+    if (type == CLIPBOARD_IMAGE || type == CLIPBOARD_TEXT) MAX_CLIPBOARD_PAYLOAD else MAX_PAYLOAD_SIZE
 
 class PacketException(message: String) : Exception(message)
 
@@ -54,6 +62,10 @@ class Packet(val id: Long, val type: String, val body: JSONObject, val payload: 
                 JSONObject().put("size", data.size).put("mime", mime),
                 data,
             )
+
+        /** Long clipboard text: a JSON header line followed by the UTF-8 bytes. */
+        fun clipboardText(data: ByteArray): Packet =
+            Packet(System.currentTimeMillis(), CLIPBOARD_TEXT, JSONObject().put("size", data.size), data)
 
         /** One piece of the mirrored screen: [config] holds codec setup, otherwise a frame. */
         fun frame(data: ByteArray, key: Boolean, config: Boolean, presentationUs: Long): Packet =

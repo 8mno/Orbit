@@ -193,6 +193,39 @@ where
                         }
                     }
                 }
+                "orbit.clipboard.text" if trusted => {
+                    let result = if !state.features.enabled("clipboardFromPhone") {
+                        Err("Clipboard sync from the phone is turned off on this PC".to_string())
+                    } else {
+                        match std::str::from_utf8(&packet.payload) {
+                            Ok(text) => write_text(text).await.map(|()| text.len()),
+                            Err(_) => Err("the text is not valid UTF-8".to_string()),
+                        }
+                    };
+                    match result {
+                        Ok(length) => {
+                            state.record_clipboard(
+                                "received",
+                                &format!("Long text ({} KB)", length.div_ceil(1024)),
+                            );
+                            send(
+                                stream,
+                                &Packet::new("orbit.clipboard.result", json!({ "ok": true })),
+                            )
+                            .await?;
+                        }
+                        Err(error) => {
+                            send(
+                                stream,
+                                &Packet::new(
+                                    "orbit.clipboard.result",
+                                    json!({ "ok": false, "reason": error }),
+                                ),
+                            )
+                            .await?;
+                        }
+                    }
+                }
                 "orbit.clipboard.image" if trusted => {
                     let result = if !state.features.enabled("clipboardFromPhone") {
                         Err("Clipboard sync from the phone is turned off on this PC".to_string())

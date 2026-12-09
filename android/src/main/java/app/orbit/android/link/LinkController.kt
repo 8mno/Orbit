@@ -29,6 +29,8 @@ import android.provider.OpenableColumns
 import app.orbit.android.core.Packet
 import app.orbit.android.core.Pairing
 import app.orbit.android.core.CLIPBOARD_IMAGE
+import app.orbit.android.core.CLIPBOARD_TEXT
+import app.orbit.android.core.MAX_CLIPBOARD_PAYLOAD
 import app.orbit.android.core.SCREEN_FRAME
 import app.orbit.android.remote.OrbitRemoteControlService
 import java.io.File
@@ -1143,6 +1145,24 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
                                         .put("reason", "Clipboard exceeds 128 KiB")))
                                 }
                             }
+                            CLIPBOARD_TEXT -> {
+                                val data = packet.payload
+                                val reason = when {
+                                    !allowClipboardFromPc -> "Clipboard from the PC is turned off on the phone"
+                                    data == null -> "The text could not be read"
+                                    else -> try {
+                                        val manager = appContext.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                        manager.setPrimaryClip(ClipData.newPlainText("Orbit", String(data, Charsets.UTF_8)))
+                                        null
+                                    } catch (e: RuntimeException) {
+                                        "Android could not hold that much text on its clipboard. Send it as a file instead"
+                                    }
+                                }
+                                mutableClipboardStatus.value = reason ?: "Long text received from desktop"
+                                send(Packet.create("orbit.clipboard.result", JSONObject().put("ok", reason == null).apply {
+                                    if (reason != null) put("reason", reason)
+                                }))
+                            }
                             CLIPBOARD_IMAGE -> {
                                 val data = packet.payload
                                 val uri = if (allowClipboardFromPc && data != null) ClipboardImages.saveReceived(appContext, data) else null
@@ -1534,11 +1554,17 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
                                 }
                             } else if (text == null) {
                                 mutableClipboardStatus.value = "Clipboard is empty"
-                            } else if (text.toByteArray(Charsets.UTF_8).size > MAX_CLIPBOARD_BYTES) {
-                                mutableClipboardStatus.value = "Clipboard exceeds the 128 KiB limit"
                             } else {
-                                send(Packet.create("orbit.clipboard.set", JSONObject().put("text", text)))
-                                mutableClipboardStatus.value = "Sending clipboard…"
+                                val bytes = text.toByteArray(Charsets.UTF_8)
+                                if (bytes.size > MAX_CLIPBOARD_PAYLOAD) {
+                                    mutableClipboardStatus.value = "Clipboard exceeds the 10 MiB limit"
+                                } else if (bytes.size > MAX_CLIPBOARD_BYTES) {
+                                    send(Packet.clipboardText(bytes))
+                                    mutableClipboardStatus.value = "Sending long text…"
+                                } else {
+                                    send(Packet.create("orbit.clipboard.set", JSONObject().put("text", text)))
+                                    mutableClipboardStatus.value = "Sending clipboard…"
+                                }
                             }
                         }
 

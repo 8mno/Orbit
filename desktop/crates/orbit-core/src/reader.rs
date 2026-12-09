@@ -1,4 +1,4 @@
-use crate::packet::{has_payload, Error, Packet, MAX_PAYLOAD_SIZE};
+use crate::packet::{has_payload, max_payload, Error, Packet};
 
 pub const MAX_PACKET_SIZE: usize = 256 * 1024;
 
@@ -59,7 +59,7 @@ impl PacketReader {
             let packet: Packet = serde_json::from_slice(line)?;
             if has_payload(&packet.kind) {
                 let size = packet.body["size"].as_u64().unwrap_or(0) as usize;
-                if size == 0 || size > MAX_PAYLOAD_SIZE {
+                if size == 0 || size > max_payload(&packet.kind) {
                     return Err(Error::TooLarge);
                 }
                 self.pending = Some((packet, size));
@@ -74,6 +74,26 @@ impl PacketReader {
 mod mirror_tests {
     use super::*;
     use crate::packet::{CLIPBOARD_IMAGE, MIRROR_FRAME};
+
+    #[test]
+    fn clipboard_payloads_may_be_larger_than_other_payloads() {
+        let header = |kind: &str, size: usize| {
+            let mut line =
+                serde_json::to_vec(&Packet::new(kind, serde_json::json!({ "size": size })))
+                    .unwrap();
+            line.push(b'\n');
+            line
+        };
+        let mut reader = PacketReader::new();
+        reader.push(&header(CLIPBOARD_IMAGE, 5 * 1024 * 1024));
+        assert!(reader.next_packet().unwrap().is_none());
+        let mut reader = PacketReader::new();
+        reader.push(&header(MIRROR_FRAME, 5 * 1024 * 1024));
+        assert!(reader.next_packet().is_err());
+        let mut reader = PacketReader::new();
+        reader.push(&header(CLIPBOARD_IMAGE, 11 * 1024 * 1024));
+        assert!(reader.next_packet().is_err());
+    }
 
     #[test]
     fn clipboard_pictures_carry_a_raw_payload() {

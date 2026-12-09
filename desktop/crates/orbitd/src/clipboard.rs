@@ -7,9 +7,12 @@ use crate::session;
 
 pub const MAX_CLIPBOARD_BYTES: usize = 128 * 1024;
 
+/// Largest clipboard text that is synced when it travels as a raw payload.
+pub const MAX_LARGE_TEXT_BYTES: usize = orbit_core::MAX_CLIPBOARD_PAYLOAD;
+
 pub async fn write_text(text: &str) -> Result<(), String> {
-    if text.len() > MAX_CLIPBOARD_BYTES {
-        return Err("clipboard text exceeds the 128 KiB limit".into());
+    if text.len() > MAX_LARGE_TEXT_BYTES {
+        return Err("clipboard text exceeds the 10 MiB limit".into());
     }
     let mut command = Command::new("xclip");
     command
@@ -38,40 +41,14 @@ pub async fn write_text(text: &str) -> Result<(), String> {
 }
 
 pub async fn read_text() -> Result<String, String> {
-    let mut command = Command::new("xclip");
-    command
-        .args(["-selection", "clipboard", "-o"])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
-    session::prepare(&mut command);
-    let mut child = command
-        .spawn()
-        .map_err(|e| format!("cannot read desktop clipboard: {e}"))?;
-    let stdout = child.stdout.take().ok_or("xclip stdout unavailable")?;
-    let mut bytes = Vec::with_capacity(MAX_CLIPBOARD_BYTES + 1);
-    let read_result = stdout
-        .take((MAX_CLIPBOARD_BYTES + 1) as u64)
-        .read_to_end(&mut bytes)
-        .await;
-    if let Err(error) = read_result {
-        let _ = child.kill().await;
-        let _ = child.wait().await;
-        return Err(error.to_string());
-    }
-    if bytes.len() > MAX_CLIPBOARD_BYTES {
-        let _ = child.kill().await;
-        let _ = child.wait().await;
-        return Err("desktop clipboard text exceeds the 128 KiB limit".into());
-    }
-    let status = child.wait().await.map_err(|e| e.to_string())?;
-    if !status.success() {
-        return Err("xclip could not read the desktop clipboard".into());
-    }
+    let bytes = xclip_output(&["-selection", "clipboard", "-o"], MAX_LARGE_TEXT_BYTES)
+        .await
+        .map_err(|e| e.replace("picture", "text"))?;
     String::from_utf8(bytes).map_err(|_| "desktop clipboard is not valid UTF-8".into())
 }
 
 /// Largest picture that is synced; it has to fit in one payload.
-pub const MAX_IMAGE_BYTES: usize = orbit_core::MAX_PAYLOAD_SIZE;
+pub const MAX_IMAGE_BYTES: usize = orbit_core::MAX_CLIPBOARD_PAYLOAD;
 
 /// The MIME type of PNG and JPEG data, judged by its first bytes.
 pub fn image_mime(bytes: &[u8]) -> Option<&'static str> {
@@ -87,7 +64,7 @@ pub fn image_mime(bytes: &[u8]) -> Option<&'static str> {
 pub async fn write_image(bytes: &[u8]) -> Result<(), String> {
     let mime = image_mime(bytes).ok_or("the picture is not a PNG or JPEG")?;
     if bytes.len() > MAX_IMAGE_BYTES {
-        return Err("the picture is larger than 1 MiB".into());
+        return Err("the picture is larger than 10 MiB".into());
     }
     let mut command = Command::new("xclip");
     command
@@ -139,7 +116,7 @@ async fn xclip_output(args: &[&str], limit: usize) -> Result<Vec<u8>, String> {
     if bytes.len() > limit {
         let _ = child.kill().await;
         let _ = child.wait().await;
-        return Err("the desktop clipboard picture is larger than 1 MiB".into());
+        return Err("the desktop clipboard picture is larger than 10 MiB".into());
     }
     let status = child.wait().await.map_err(|e| e.to_string())?;
     if !status.success() {

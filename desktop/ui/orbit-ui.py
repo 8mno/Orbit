@@ -1691,7 +1691,7 @@ class OrbitWindow(Gtk.Window):
         picture = push_button("Send copied picture", lambda _b: self.require_target(lambda i, _n: self.send_clipboard_image(i)), None, "image-x-generic-symbolic")
         picture.set_halign(Gtk.Align.START)
         send.pack_start(picture, False, False, 0)
-        send.pack_start(label("Copy a picture (a screenshot, say), then send it. Pictures up to 1 MiB, PNG or JPEG.", "muted", wrap=True), False, False, 0)
+        send.pack_start(label("Copy a picture (a screenshot, say), then send it. Pictures up to 10 MB, PNG or JPEG.", "muted", wrap=True), False, False, 0)
         info = card(8)
         page.pack_start(info, False, False, 0)
         info.pack_start(label("How it works", "title"), False, False, 0)
