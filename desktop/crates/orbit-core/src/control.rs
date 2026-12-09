@@ -17,6 +17,14 @@ pub struct PendingPairing {
     pub code: String,
 }
 
+/// An open invitation to pair: shown as a QR code while the PC waits for a phone.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InviteStatus {
+    pub token: String,
+    pub seconds_left: u64,
+}
+
 /// Latest privacy-conscious status report from an authenticated paired device.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -150,6 +158,9 @@ pub struct StatusReply {
     pub remote_control_enabled: bool,
     #[serde(default)]
     pub pending: Option<PendingPairing>,
+    /// Set while this computer is waiting for a phone to pair with it.
+    #[serde(default)]
+    pub invite: Option<InviteStatus>,
     /// Device ids of paired devices that currently have an authenticated session.
     #[serde(default)]
     pub connected: Vec<String>,

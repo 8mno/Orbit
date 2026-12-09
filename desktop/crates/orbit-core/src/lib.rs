@@ -8,8 +8,9 @@ mod packet;
 mod reader;
 
 pub use control::{
-    ActivityItem, ClipboardItem, DeviceStatus, MirrorStatus, NotificationItem, PairedDevice,
-    PendingPairing, PhoneMediaStatus, QuietHours, ScreenShareStatus, StatusReply, TransferProgress,
+    ActivityItem, ClipboardItem, DeviceStatus, InviteStatus, MirrorStatus, NotificationItem,
+    PairedDevice, PendingPairing, PhoneMediaStatus, QuietHours, ScreenShareStatus, StatusReply,
+    TransferProgress,
 };
 pub use packet::{
     has_payload, max_payload, Error, Packet, CLIPBOARD_IMAGE, CLIPBOARD_TEXT, DATA_PACKET,

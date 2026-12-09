@@ -1,10 +1,11 @@
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use orbit_core::{
-    ActivityItem, ClipboardItem, DeviceStatus, NotificationItem, Packet, PairedDevice,
-    PendingPairing, StatusReply, TransferProgress, PROTOCOL_VERSION,
+    ActivityItem, ClipboardItem, DeviceStatus, InviteStatus, NotificationItem, Packet,
+    PairedDevice, PendingPairing, StatusReply, TransferProgress, PROTOCOL_VERSION,
 };
 use orbit_net::pairing::verification_code;
 use orbit_net::{Identity, TrustStore};
@@ -18,6 +19,9 @@ struct Pending {
 /// Device that owns an outgoing transfer, and where the answer to its offer is delivered.
 type PendingApproval = (String, oneshot::Sender<Option<u64>>);
 
+/// How long an invitation to pair stays open.
+pub const INVITE_SECONDS: u64 = 120;
+
 /// Another pairing request is already waiting for the user.
 #[derive(Debug)]
 pub struct Busy;
@@ -29,6 +33,7 @@ pub struct State {
     pub port: u16,
     trust: Mutex<TrustStore>,
     pending: Mutex<Option<Pending>>,
+    invite: Mutex<Option<(String, Instant)>>,
     connections: Mutex<HashMap<String, mpsc::Sender<Packet>>>,
     outgoing_transfers: Mutex<HashMap<String, PendingApproval>>,
     outgoing_results: Mutex<HashMap<String, (String, oneshot::Sender<bool>)>>,
@@ -58,6 +63,7 @@ impl State {
             port,
             trust: Mutex::new(trust),
             pending: Mutex::new(None),
+            invite: Mutex::new(None),
             connections: Mutex::new(HashMap::new()),
             outgoing_transfers: Mutex::new(HashMap::new()),
             outgoing_results: Mutex::new(HashMap::new()),
@@ -111,6 +117,68 @@ impl State {
             decision: Some(tx),
         });
         Ok((code, rx))
+    }
+
+    /// Opens an invitation that a phone can use to pair without waiting for approval on this PC.
+    /// It ends after [`INVITE_SECONDS`] or when it is used.
+    pub fn start_invite(&self) -> Result<String, String> {
+        let mut bytes = [0u8; 8];
+        rustls::crypto::ring::default_provider()
+            .secure_random
+            .fill(&mut bytes)
+            .map_err(|_| "could not create a pairing token".to_string())?;
+        let token: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+        *self.invite.lock().unwrap() = Some((
+            token.clone(),
+            Instant::now() + Duration::from_secs(INVITE_SECONDS),
+        ));
+        Ok(token)
+    }
+
+    pub fn end_invite(&self) {
+        *self.invite.lock().unwrap() = None;
+    }
+
+    /// Whether an invitation is open (an expired one is closed on the way).
+    pub fn invite_active(&self) -> bool {
+        self.invite_status().is_some()
+    }
+
+    pub fn invite_status(&self) -> Option<InviteStatus> {
+        let mut invite = self.invite.lock().unwrap();
+        match invite.as_ref() {
+            Some((token, expires)) => {
+                let now = Instant::now();
+                if *expires <= now {
+                    *invite = None;
+                    None
+                } else {
+                    Some(InviteStatus {
+                        token: token.clone(),
+                        seconds_left: (*expires - now).as_secs(),
+                    })
+                }
+            }
+            None => None,
+        }
+    }
+
+    /// Uses up the invitation if `token` matches it; an invitation works once.
+    pub fn use_invite(&self, token: &str) -> bool {
+        let Some(open) = self.invite_status() else {
+            return false;
+        };
+        let matches = open.token.len() == token.len()
+            && open
+                .token
+                .bytes()
+                .zip(token.bytes())
+                .fold(0u8, |acc, (a, b)| acc | (a ^ b))
+                == 0;
+        if matches {
+            self.end_invite();
+        }
+        matches
     }
 
     pub fn end_pairing(&self) {
@@ -307,6 +375,7 @@ impl State {
                 .collect(),
             remote_control_enabled: self.remote_control_enabled(),
             pending: self.pending_info(),
+            invite: self.invite_status(),
             connected: self.connections.lock().unwrap().keys().cloned().collect(),
             activity: self.activity.lock().unwrap().iter().cloned().collect(),
             clipboard_history: self
@@ -454,4 +523,37 @@ fn now_secs() -> u64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod invite_tests {
+    use super::*;
+
+    fn state(name: &str) -> State {
+        let dir = std::env::temp_dir().join(format!("orbit-invite-{}-{name}", std::process::id()));
+        let identity = Identity::load_or_create(&dir).unwrap();
+        let trust = TrustStore::load(dir.join("trusted.json")).unwrap();
+        State::new(identity, "pc".into(), 17160, trust)
+    }
+
+    #[test]
+    fn an_invitation_works_once() {
+        let state = state("once");
+        assert!(!state.use_invite("anything"));
+        let token = state.start_invite().unwrap();
+        assert_eq!(token.len(), 16);
+        assert!(state.invite_active());
+        assert!(!state.use_invite("0000000000000000"));
+        assert!(state.use_invite(&token));
+        assert!(!state.invite_active());
+        assert!(!state.use_invite(&token));
+    }
+
+    #[test]
+    fn an_expired_invitation_is_closed() {
+        let state = state("expired");
+        *state.invite.lock().unwrap() = Some(("ab".repeat(8), Instant::now()));
+        assert!(!state.invite_active());
+        assert!(state.invite.lock().unwrap().is_none());
+    }
 }
