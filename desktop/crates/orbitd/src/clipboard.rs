@@ -83,11 +83,20 @@ pub fn image_mime(bytes: &[u8]) -> Option<&'static str> {
 
 pub async fn write_image(bytes: &[u8]) -> Result<(), String> {
     let mime = image_mime(bytes).ok_or("the picture is not a PNG or JPEG")?;
-    if cfg!(windows) {
-        return Err("pictures are not synced on Windows yet".into());
-    }
     if bytes.len() > MAX_IMAGE_BYTES {
         return Err("the picture is larger than 10 MiB".into());
+    }
+    if cfg!(windows) {
+        use base64::Engine;
+        let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
+        return crate::powershell::run(
+            crate::powershell::WRITE_IMAGE_SCRIPT,
+            &[],
+            Some(encoded.as_bytes()),
+            0,
+        )
+        .await
+        .map(|_| ());
     }
     let mut command = Command::new("xclip");
     command
@@ -151,7 +160,22 @@ async fn xclip_output(args: &[&str], limit: usize) -> Result<Vec<u8>, String> {
 /// The picture on the desktop clipboard, if it holds a PNG or a JPEG.
 pub async fn read_image() -> Result<Vec<u8>, String> {
     if cfg!(windows) {
-        return Err("pictures are not synced on Windows yet".into());
+        use base64::Engine;
+        let encoded = crate::powershell::run(
+            crate::powershell::READ_IMAGE_SCRIPT,
+            &[],
+            None,
+            MAX_IMAGE_BYTES / 3 * 4 + 16,
+        )
+        .await
+        .map_err(|_| "the desktop clipboard does not hold a picture".to_string())?;
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(&encoded)
+            .map_err(|_| "the desktop clipboard picture could not be read".to_string())?;
+        if bytes.len() > MAX_IMAGE_BYTES {
+            return Err("the desktop clipboard picture is larger than 10 MiB".into());
+        }
+        return Ok(bytes);
     }
     let targets = xclip_output(&["-selection", "clipboard", "-t", "TARGETS", "-o"], 4096).await;
     let targets = String::from_utf8_lossy(&targets.unwrap_or_default()).into_owned();

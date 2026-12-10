@@ -402,7 +402,7 @@ class OrbitWindow(tk.Tk):
         info.pack(fill="x", pady=(18, 0))
         self.info_label = text_label(info, "", 10, color="muted", wraplength=700)
         self.info_label.pack(anchor="w", padx=20, pady=14)
-        text_label(page, "Phone screen, remote control and clipboard pictures are not available on Windows yet.",
+        text_label(page, "Phone screen and remote control are not available on Windows yet.",
                    9, color="muted", bg="bg", wraplength=700).pack(anchor="w", pady=(14, 0))
         button(page, "Quit Orbit completely", self.quit_everything, danger=True).pack(anchor="w", pady=(14, 0))
 
@@ -451,7 +451,8 @@ class OrbitWindow(tk.Tk):
         row.pack(anchor="w")
         button(row, "Send text", self.send_text_to_active, primary=True).pack(side="left", padx=(0, 10))
         button(row, "Send files…", self.send_files_to_active).pack(side="left", padx=(0, 10))
-        button(row, "Send clipboard", self.send_clipboard_to_active).pack(side="left")
+        button(row, "Send clipboard", self.send_clipboard_to_active).pack(side="left", padx=(0, 10))
+        button(row, "Send copied picture", self.send_picture_to_active).pack(side="left")
         text_label(inner, "Files you receive are saved in Downloads\\Orbit.", 9, color="muted").pack(anchor="w", pady=(12, 0))
 
     # actions
@@ -484,6 +485,11 @@ class OrbitWindow(tk.Tk):
         device = self.need_device()
         if device:
             self.act("send-clipboard " + str(device["deviceId"]), "Clipboard sent")
+
+    def send_picture_to_active(self):
+        device = self.need_device()
+        if device:
+            self.act("send-clipboard-image " + str(device["deviceId"]), "Picture sent")
 
     def send_text_to_active(self):
         device = self.need_device()
@@ -590,6 +596,7 @@ class OrbitWindow(tk.Tk):
             state = "normal" if online else "disabled"
             button(actions, "Send file…", lambda i=device_id, n=name: self.send_files(i, n), state=state).pack(side="left", padx=(0, 8))
             button(actions, "Send clipboard", lambda i=device_id: self.act("send-clipboard " + i, "Clipboard sent"), state=state).pack(side="left", padx=(0, 8))
+            button(actions, "Send picture", lambda i=device_id: self.act("send-clipboard-image " + i, "Picture sent"), state=state).pack(side="left", padx=(0, 8))
             button(actions, "Unpair", lambda i=device_id: self.act("unpair " + i, "Unpaired"), danger=True).pack(side="left")
 
     def render_invite(self, status):
