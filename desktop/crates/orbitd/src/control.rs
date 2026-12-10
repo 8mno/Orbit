@@ -5,14 +5,16 @@ use crate::transfer::send_file;
 use orbit_core::Packet;
 use serde_json::json;
 use std::path::Path;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::UnixStream;
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 use crate::peer::BoxError;
 use crate::state::State;
 
 /// Serves one request on the control socket: a single command line, a single JSON reply line.
-pub async fn handle_control(state: Arc<State>, mut stream: UnixStream) -> Result<(), BoxError> {
+pub async fn handle_control<S>(state: Arc<State>, mut stream: S) -> Result<(), BoxError>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
     let mut buf = [0u8; 4096];
     let n = stream.read(&mut buf).await?;
     let command = String::from_utf8_lossy(&buf[..n]).trim().to_string();

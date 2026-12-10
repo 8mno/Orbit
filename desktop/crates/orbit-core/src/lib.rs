@@ -2,6 +2,7 @@
 //! and the small types shared by the daemon and its control client.
 
 pub mod control;
+pub mod ipc;
 pub mod paths;
 
 mod packet;

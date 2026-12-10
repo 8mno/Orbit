@@ -121,3 +121,5 @@ jobs:
         with:
           workspaces: desktop
       - run: cargo test --locked -p orbit-core -p orbit-net
+      - name: Build the daemon and its command-line tool
+        run: cargo build --locked -p orbitd -p orbitctl
