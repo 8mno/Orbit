@@ -510,7 +510,18 @@ class OrbitWindow(tk.Tk):
         self.qr_note.pack(pady=(8, 0))
 
 
+def run_in_background():
+    """Used at sign-in: make sure the service is running, then leave without opening a window."""
+    try:
+        request("status")
+    except (OSError, RuntimeError, ValueError):
+        start_daemon()
+    return 0
+
+
 def main():
+    if "--background" in sys.argv:
+        return run_in_background()
     selftest = "--selftest" in sys.argv
     window = OrbitWindow(manage_daemon=not selftest)
     if selftest:
