@@ -81,6 +81,28 @@ fun DevicesScreen(controller: LinkController, state: LinkState, nav: Nav) {
         else -> Unit
     }
 
+    var scanProblem by rememberSaveable { mutableStateOf<String?>(null) }
+    OrbitCard {
+        SectionTitle("Pair with a QR code")
+        Muted("On your PC, open Orbit, go to Devices and tap Start pairing. Then scan the code here; no typing needed.")
+        Button(
+            enabled = idle,
+            onClick = {
+                scanProblem = null
+                app.orbit.android.link.QrScanner.scan(
+                    context,
+                    onText = { text ->
+                        val code = app.orbit.android.link.PairInvite.parse(text)
+                        if (code != null) controller.connectWithInvite(code) else scanProblem = "That is not an Orbit pairing code."
+                    },
+                    onProblem = { scanProblem = it },
+                )
+            },
+            modifier = Modifier.fillMaxWidth(),
+        ) { Text("Scan QR code") }
+        scanProblem?.let { ErrorBanner(it, "Dismiss", { scanProblem = null }) }
+    }
+
     discovered.filter { it.pairing }.forEach { device ->
         OrbitCard {
             SectionTitle("${device.name} is ready to pair")

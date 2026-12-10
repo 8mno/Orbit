@@ -161,6 +161,28 @@ button.tile {
   background-color: #1e1640;
   border-bottom: 1px solid #5b3fb0;
 }
+.device-card {
+  background-color: #181428;
+  border: 1px solid #2a2342;
+  border-radius: 14px;
+}
+.device-card-active {
+  border-color: #8b5cf6;
+}
+.qr-frame {
+  background-color: #f5f3ff;
+  border-radius: 16px;
+  padding: 12px;
+}
+.step-num {
+  background-color: #2e1f5e;
+  color: #c4b5fd;
+  border-radius: 9999px;
+  font-weight: bold;
+}
+button.flat-icon {
+  padding: 6px 8px;
+}
 .pill {
   border-radius: 9999px;
   padding: 2px 10px;
@@ -173,6 +195,10 @@ button.tile {
 .pill-offline {
   background-color: rgba(155, 150, 179, 0.14);
   color: #9b96b3;
+}
+.pill-accent {
+  background-color: rgba(139, 92, 246, 0.2);
+  color: #c4b5fd;
 }
 .pill-warning {
   background-color: rgba(251, 191, 36, 0.14);
@@ -410,12 +436,20 @@ def pairing_link(host, port, fingerprint, token, name):
     return "orbit://pair?" + urllib.parse.urlencode({"h": host, "p": port, "f": fingerprint, "t": token, "n": name})
 
 
+# Deep violet modules on a pale lavender ground: on-brand and still high contrast for any scanner.
+QR_DARK = "#2e1065"
+QR_LIGHT = "#f5f3ff"
+
+
 def qr_png(text):
     """PNG bytes of a QR code for `text`, from python3-qrcode or the qrencode tool, or None when neither is installed."""
     try:
         import qrcode  # type: ignore
         buffer = io.BytesIO()
-        qrcode.make(text, box_size=6, border=2).save(buffer, "PNG")
+        code = qrcode.QRCode(box_size=7, border=1, error_correction=qrcode.constants.ERROR_CORRECT_M)
+        code.add_data(text)
+        code.make(fit=True)
+        code.make_image(fill_color=QR_DARK, back_color=QR_LIGHT).save(buffer, "PNG")
         return buffer.getvalue()
     except ImportError:
         pass
@@ -424,7 +458,7 @@ def qr_png(text):
     tool = shutil.which("qrencode")
     if tool:
         try:
-            result = subprocess.run([tool, "-t", "PNG", "-o", "-", "-s", "6", "-m", "2", text], capture_output=True, timeout=10, check=True)
+            result = subprocess.run([tool, "-t", "PNG", "-o", "-", "-s", "7", "-m", "1", "--foreground=" + QR_DARK.lstrip("#"), "--background=" + QR_LIGHT.lstrip("#"), text], capture_output=True, timeout=10, check=True)
             return result.stdout
         except (OSError, subprocess.SubprocessError):
             return None
@@ -582,6 +616,8 @@ class Avatar(Gtk.Stack):
         add_class(self.initial, "avatar-initial")
         self.add_named(self.image, "photo")
         self.add_named(self.initial, "initial")
+        self.image.show()
+        self.initial.show()
         self.set_valign(Gtk.Align.CENTER)
         self.set_halign(Gtk.Align.START)
         self.set_content(None, "?")
@@ -1791,33 +1827,66 @@ class OrbitWindow(Gtk.Window):
 
     def build_devices(self):
         page = self.new_page("devices", "Devices")
-        devices_card = card(10)
+        devices_card = card(12)
         page.pack_start(devices_card, False, False, 0)
-        devices_card.pack_start(label("Paired devices", "title"), False, False, 0)
-        self.devices_summary = label("", "muted", wrap=True)
-        devices_card.pack_start(self.devices_summary, False, False, 0)
-        self.devices_list = Gtk.ListBox()
-        self.devices_list.set_selection_mode(Gtk.SelectionMode.NONE)
+        header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        header.pack_start(label("Your devices", "title"), False, False, 0)
+        self.devices_summary = label("", "muted")
+        self.devices_summary.set_halign(Gtk.Align.END)
+        header.pack_end(self.devices_summary, False, False, 0)
+        devices_card.pack_start(header, False, False, 0)
+        self.devices_list = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         devices_card.pack_start(self.devices_list, False, False, 0)
-        pairing = card(8)
+        self.devices_hint = label("The active device is the one Home shows and the quick actions send to.", "muted", wrap=True)
+        self.devices_hint.set_no_show_all(True)
+        devices_card.pack_start(self.devices_hint, False, False, 0)
+
+        pairing = card(14)
         page.pack_start(pairing, False, False, 0)
         pairing.pack_start(label("Pair a new phone", "title"), False, False, 0)
-        pairing.pack_start(label("Start pairing here and scan the code with your phone's camera. Orbit opens on the phone and pairs by itself. You can also open Orbit on the phone, go to Devices and choose this computer; a matching code then appears on both screens for you to accept.", "muted", wrap=True), False, False, 0)
+        body = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=28)
+        pairing.pack_start(body, False, False, 0)
+        steps = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        for number, text in enumerate((
+            "Press Start pairing. A QR code appears here.",
+            "On the phone open Orbit, go to Devices and tap Scan QR code.",
+            "That is all. The phone connects and pairs by itself.",
+        ), 1):
+            line = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+            badge = Gtk.Label(label=str(number))
+            badge.set_size_request(26, 26)
+            badge.set_valign(Gtk.Align.START)
+            add_class(badge, "step-num")
+            line.pack_start(badge, False, False, 0)
+            line.pack_start(label(text, "muted", wrap=True), True, True, 0)
+            steps.pack_start(line, False, False, 0)
         self.invite_start = push_button("Start pairing", self.start_invite, "suggested-action", "phone-symbolic")
         self.invite_start.set_halign(Gtk.Align.START)
-        pairing.pack_start(self.invite_start, False, False, 0)
-        self.invite_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        steps.pack_start(self.invite_start, False, False, 4)
+        steps.pack_start(label("No camera on the phone? Open Orbit there, go to Devices and pick this computer: a matching code then appears on both screens for you to accept.", "muted", wrap=True), False, False, 0)
+        body.pack_start(steps, True, True, 0)
+
+        self.invite_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
         self.invite_box.set_no_show_all(True)
+        self.invite_box.set_valign(Gtk.Align.START)
+        frame = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        add_class(frame, "qr-frame")
+        frame.set_halign(Gtk.Align.CENTER)
         self.invite_image = Gtk.Image()
-        self.invite_box.pack_start(self.invite_image, False, False, 0)
-        self.invite_note = label("", "muted", wrap=True)
+        frame.pack_start(self.invite_image, False, False, 0)
+        self.invite_box.pack_start(frame, False, False, 0)
+        self.invite_note = label("", "muted", wrap=True, xalign=0.5)
+        self.invite_note.set_max_width_chars(34)
+        self.invite_note.set_justify(Gtk.Justification.CENTER)
         self.invite_box.pack_start(self.invite_note, False, False, 0)
         self.invite_link = label("", "muted", wrap=True, selectable=True)
+        self.invite_link.set_max_width_chars(34)
+        self.invite_link.set_line_wrap_mode(2)
         self.invite_box.pack_start(self.invite_link, False, False, 0)
         cancel = push_button("Cancel", self.stop_invite)
-        cancel.set_halign(Gtk.Align.START)
+        cancel.set_halign(Gtk.Align.CENTER)
         self.invite_box.pack_start(cancel, False, False, 0)
-        pairing.pack_start(self.invite_box, False, False, 0)
+        body.pack_start(self.invite_box, False, False, 0)
         self.invite_shown = None
 
     def build_share(self):
@@ -2589,7 +2658,7 @@ class OrbitWindow(Gtk.Window):
                     self.invite_link.set_text(link)
                 else:
                     self.invite_link.set_text(link + "\n\nInstall qrencode (sudo apt install qrencode) to see this as a code you can scan.")
-            self.invite_note.set_text("Scan with your phone's camera. Open for {} more seconds, one phone at a time.".format(invite.get("secondsLeft", 0)))
+            self.invite_note.set_text("Scan it with Orbit on your phone. Open for {} more seconds, one phone at a time.".format(invite.get("secondsLeft", 0)))
         self.invite_box.set_no_show_all(False)
         self.invite_box.show_all()
         if not getattr(self, "invite_has_qr", False):
@@ -2647,15 +2716,19 @@ class OrbitWindow(Gtk.Window):
     def render_devices(self, devices, connected, reports):
         self.clear_devices()
         if not devices:
-            self.devices_list.add(empty_state("phone-symbolic", "No devices paired yet."))
+            self.devices_list.add(empty_state("phone-symbolic", "No devices paired yet. Use the pairing card below to add your phone."))
             self.devices_list.show_all()
             self.devices_summary.set_text("")
+            self.devices_hint.hide()
             return
 
         online_count = sum(1 for device in devices if str(device.get("deviceId", "")) in connected)
-        self.devices_summary.set_text(
-            "{} paired, {} connected. The active device is the one Home shows and quick actions send to; each row can also send on its own.".format(len(devices), online_count)
-        )
+        self.devices_summary.set_text("{} paired \u00b7 {} connected".format(len(devices), online_count))
+        self.devices_hint.set_no_show_all(len(devices) < 2)
+        if len(devices) > 1:
+            self.devices_hint.show()
+        else:
+            self.devices_hint.hide()
         active = self.choose_phone(devices, connected)
         active_id = str(active.get("deviceId", "")) if active else ""
 
@@ -2664,47 +2737,60 @@ class OrbitWindow(Gtk.Window):
             valid_id = bool(DEVICE_ID_RE.fullmatch(device_id))
             online = device_id in connected
             device_name = self.device_label(device_id, str(device.get("name", "Unknown device")))
+            is_active = device_id == active_id and len(devices) > 1
 
-            row = Gtk.ListBoxRow()
-            line = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
-            line.set_border_width(8)
-            row.add(line)
-            avatar = Avatar(48)
+            tile = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+            tile.set_border_width(14)
+            add_class(tile, "device-card")
+            if is_active:
+                add_class(tile, "device-card-active")
+
+            top = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14)
+            avatar = Avatar(56)
             avatar.set_content(load_photo(device_id), device_name)
-            line.pack_start(avatar, False, False, 0)
+            top.pack_start(avatar, False, False, 0)
 
-            details = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
+            details = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+            details.set_valign(Gtk.Align.CENTER)
             details.pack_start(label(device_name, "title"), False, False, 0)
             badges = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
             badges.pack_start(pill("Connected" if online else "Offline", "online" if online else "offline"), False, False, 0)
-            if device_id == active_id and len(devices) > 1:
-                badges.pack_start(pill("Active", "online"), False, False, 0)
+            if is_active:
+                badges.pack_start(pill("Active", "accent"), False, False, 0)
             details.pack_start(badges, False, False, 0)
             summary = describe_device_status(reports.get(device_id, {}))
-            details.pack_start(label(summary if summary else device_id, "muted"), False, False, 0)
-            line.pack_start(details, True, True, 0)
+            details.pack_start(label(summary if summary else "Waiting for the phone to report in", "muted"), False, False, 0)
+            top.pack_start(details, True, True, 0)
 
             if valid_id:
                 menu = Gtk.MenuButton()
-                menu.set_label("More")
+                menu.set_image(icon_image("view-more-symbolic"))
+                menu.set_tooltip_text("More")
+                menu.set_valign(Gtk.Align.START)
+                add_class(menu, "flat-icon")
                 popover = Gtk.Popover()
-                options = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
-                options.set_border_width(8)
+                options = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+                options.set_border_width(10)
                 if len(devices) > 1 and device_id != active_id:
                     options.pack_start(push_button("Make active", lambda _b, i=device_id, p=popover: (p.popdown(), self.make_active(i))), False, False, 0)
-                options.pack_start(push_button("Rename…", lambda _b, i=device_id, n=device_name, p=popover: (p.popdown(), self.rename_device(i, n))), False, False, 0)
+                options.pack_start(push_button("Rename\u2026", lambda _b, i=device_id, n=device_name, p=popover: (p.popdown(), self.rename_device(i, n))), False, False, 0)
+                options.pack_start(push_button("Unpair", lambda _b, i=device_id, n=device_name, p=popover: (p.popdown(), self.confirm_unpair(i, n)), "destructive-action"), False, False, 0)
                 options.show_all()
                 popover.add(options)
                 menu.set_popover(popover)
-                line.pack_end(menu, False, False, 0)
-                line.pack_end(push_button("Unpair", lambda _b, i=device_id, n=device_name: self.confirm_unpair(i, n), "destructive-action"), False, False, 0)
-                clipboard = push_button("Send clipboard", lambda _b, i=device_id: self.send_clipboard(i))
-                clipboard.set_sensitive(online)
-                line.pack_end(clipboard, False, False, 0)
-                send = push_button("Send file…", lambda _b, i=device_id, n=device_name: self.send_file(i, n))
+                top.pack_end(menu, False, False, 0)
+            tile.pack_start(top, False, False, 0)
+
+            if valid_id:
+                actions = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+                send = push_button("Send file\u2026", lambda _b, i=device_id, n=device_name: self.send_file(i, n), None, "document-send-symbolic")
                 send.set_sensitive(online)
-                line.pack_end(send, False, False, 0)
-            self.devices_list.add(row)
+                actions.pack_start(send, False, False, 0)
+                clipboard = push_button("Send clipboard", lambda _b, i=device_id: self.send_clipboard(i), None, "edit-paste-symbolic")
+                clipboard.set_sensitive(online)
+                actions.pack_start(clipboard, False, False, 0)
+                tile.pack_start(actions, False, False, 0)
+            self.devices_list.add(tile)
         self.devices_list.show_all()
 
     def refresh(self):
