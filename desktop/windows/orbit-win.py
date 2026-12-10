@@ -6,20 +6,28 @@ clipboard are not available on Windows yet.
 """
 
 import base64
+import hashlib
 import io
 import json
 import os
 import socket
+import re
 import subprocess
 import sys
+import tempfile
+import threading
 import tkinter as tk
 import urllib.parse
+import urllib.request
 from pathlib import Path
 from tkinter import filedialog
 
 VERSION = "0.1.0"
 IS_WINDOWS = os.name == "nt"
 NO_WINDOW = 0x08000000 | 0x00000008  # CREATE_NO_WINDOW | DETACHED_PROCESS
+
+RELEASE_API = "https://api.github.com/repos/8mno/Orbit/releases/latest"
+RELEASE_URL_PREFIX = "https://github.com/8mno/Orbit/releases/download/"
 
 C = {
     "bg": "#07060d", "panel": "#100d1c", "raised": "#181428", "line": "#2a2342",
@@ -137,6 +145,61 @@ def qr_photo(text):
         return None
 
 
+def version_tuple(text):
+    match = re.fullmatch(r"v?(\d+)\.(\d+)\.(\d+)", str(text).strip())
+    return tuple(int(part) for part in match.groups()) if match else None
+
+
+def newer_release(release, current):
+    """(version text, installer url, checksums url) when the release is newer than `current`, else None."""
+    latest = version_tuple(release.get("tag_name", ""))
+    mine = version_tuple(current)
+    if latest is None or mine is None or latest <= mine:
+        return None
+    urls = {a.get("name"): str(a.get("browser_download_url", "")) for a in release.get("assets", [])}
+    installer = urls.get("Orbit-Setup.exe", "")
+    if not installer.startswith(RELEASE_URL_PREFIX):
+        return None
+    return ".".join(str(part) for part in latest), installer, urls.get("SHA256SUMS", "")
+
+
+def fetch_update(current):
+    request_obj = urllib.request.Request(RELEASE_API, headers={"Accept": "application/vnd.github+json"})
+    with urllib.request.urlopen(request_obj, timeout=10) as response:
+        return newer_release(json.load(response), current)
+
+
+def expected_checksum(sums_text, name):
+    for line in sums_text.splitlines():
+        parts = line.split()
+        if len(parts) == 2 and parts[1].lstrip("*") == name and re.fullmatch(r"[0-9a-fA-F]{64}", parts[0]):
+            return parts[0].lower()
+    return None
+
+
+def download_installer(installer_url, sums_url):
+    """Downloads Orbit-Setup.exe, checks it against the release's checksums and returns its path."""
+    if not sums_url.startswith(RELEASE_URL_PREFIX):
+        raise RuntimeError("this release has no checksums, so it was not installed")
+    with urllib.request.urlopen(sums_url, timeout=15) as response:
+        wanted = expected_checksum(response.read().decode("utf-8", "replace"), "Orbit-Setup.exe")
+    if wanted is None:
+        raise RuntimeError("the release checksums do not list the installer")
+    target = Path(tempfile.mkdtemp(prefix="orbit-update-")) / "Orbit-Setup.exe"
+    digest = hashlib.sha256()
+    with urllib.request.urlopen(installer_url, timeout=30) as response, open(target, "wb") as output:
+        while True:
+            chunk = response.read(1 << 16)
+            if not chunk:
+                break
+            digest.update(chunk)
+            output.write(chunk)
+    if digest.hexdigest() != wanted:
+        target.unlink(missing_ok=True)
+        raise RuntimeError("the download did not match its checksum")
+    return target
+
+
 def describe_device(report):
     parts = []
     if report.get("osVersion"):
@@ -223,6 +286,8 @@ class OrbitWindow(tk.Tk):
         self.strip_title.pack(anchor="w")
         self.strip_detail = text_label(strip_text, "", 9, color="muted")
         self.strip_detail.pack(anchor="w")
+        self.update_banner = card(right)
+        self.update_info = None
         self.notice = text_label(right, "", 10, color="accent", bg="bg")
         self.notice.pack(fill="x", padx=24, pady=(8, 0))
         self.pending = card(right)
@@ -238,6 +303,52 @@ class OrbitWindow(tk.Tk):
         self.show("home")
         self.protocol("WM_DELETE_WINDOW", self.destroy)
         self.tick()
+        if manage_daemon:
+            self.after(3000, self.check_for_update)
+
+    # updates
+    def check_for_update(self):
+        def worker():
+            try:
+                found = fetch_update(VERSION)
+            except (OSError, ValueError, json.JSONDecodeError):
+                return
+            if found:
+                self.after(0, lambda: self.offer_update(found))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def offer_update(self, found):
+        version, installer, sums = found
+        for child in self.update_banner.winfo_children():
+            child.destroy()
+        text_label(self.update_banner, "Orbit {} is available".format(version), 11, "bold").pack(side="left", padx=16, pady=12)
+        button(self.update_banner, "Later", self.update_banner.pack_forget).pack(side="right", padx=(0, 16), pady=10)
+        self.update_now = button(self.update_banner, "Update now", lambda: self.install_update(installer, sums), primary=True)
+        self.update_now.pack(side="right", padx=8, pady=10)
+        self.update_banner.pack(fill="x", padx=24, pady=(8, 0), after=self.strip)
+
+    def install_update(self, installer, sums):
+        self.update_now.config(state="disabled", text="Downloading\u2026")
+
+        def worker():
+            try:
+                path = download_installer(installer, sums)
+            except (OSError, RuntimeError) as error:
+                self.after(0, lambda: (self.update_now.config(state="normal", text="Update now"), self.say(str(error), error=True)))
+                return
+            self.after(0, lambda: self.run_installer(path))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def run_installer(self, path):
+        stop_daemon()
+        try:
+            subprocess.Popen([str(path), "/SILENT", "/CLOSEAPPLICATIONS", "/NORESTART"])
+        except OSError as error:
+            self.say("Could not start the installer: {}".format(error), error=True)
+            return
+        self.destroy()
 
     # navigation and feedback
     def show(self, key):
