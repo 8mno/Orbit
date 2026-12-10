@@ -186,11 +186,12 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
 
     /** Sets this phone's picture and shares it with the connected desktop. */
     fun setOwnPhoto(uri: Uri) {
+        mutablePhotoStatus.value = "Setting your picture..."
         scope.launch(Dispatchers.IO) {
             try {
                 photos.setOwn(uri)
                 mutablePhotoVersion.value += 1
-                mutablePhotoStatus.value = if (mutableState.value is LinkState.Connected) "Picture updated." else "Picture saved. Your PC gets it when it connects."
+                announcePhoto(if (mutableState.value is LinkState.Connected) "Picture updated." else "Picture saved. Your PC gets it when it connects.")
                 post(Command.SendPhoto)
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
@@ -199,10 +200,23 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
         }
     }
 
+    /** Shows a short confirmation and clears it again unless something newer replaced it. */
+    private fun announcePhoto(message: String) {
+        mutablePhotoStatus.value = message
+        scope.launch {
+            delay(4_000)
+            mutablePhotoStatus.compareAndSet(message, null)
+        }
+    }
+
+    fun clearPhotoStatus() {
+        mutablePhotoStatus.value = null
+    }
+
     fun removeOwnPhoto() {
         photos.clearOwn()
         mutablePhotoVersion.value += 1
-        mutablePhotoStatus.value = "Picture removed."
+        announcePhoto("Picture removed.")
         post(Command.SendPhoto)
     }
 

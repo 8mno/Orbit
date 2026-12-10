@@ -6,6 +6,7 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -95,7 +96,7 @@ fun SettingsPageScreen(id: String, controller: LinkController, setup: SetupStatu
             val photoVersion by controller.photoVersion.collectAsState()
             val photoStatus by controller.photoStatus.collectAsState()
             val ownPhoto = remember(photoVersion) { controller.photos.own() }
-            val pickPhoto = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+            val pickPhoto = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
                 uri?.let(controller::setOwnPhoto)
             }
             var name by rememberSaveable { mutableStateOf(controller.deviceName) }
@@ -110,11 +111,11 @@ fun SettingsPageScreen(id: String, controller: LinkController, setup: SetupStatu
                     }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Button(onClick = { pickPhoto.launch("image/*") }) { Text("Choose picture") }
+                    Button(onClick = { pickPhoto.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }) { Text("Choose picture") }
                     SecondaryButton("Remove", { controller.removeOwnPhoto() }, ownPhoto != null)
                 }
                 photoStatus?.let {
-                    if (it.startsWith("Cannot")) ErrorBanner(it) else Text(it, color = OrbitColors.AccentLight)
+                    if (it.startsWith("Cannot")) ErrorBanner(it, "Dismiss", { controller.clearPhotoStatus() }) else Text(it, color = OrbitColors.AccentLight)
                 }
             }
             OrbitCard {

@@ -65,7 +65,10 @@ fun HomeScreen(
         ErrorBanner(it.message, "Find devices", { nav.goTab(OrbitTab.Devices) })
     }
 
-    photoStatus?.takeIf { it.startsWith("Cannot") }?.let { ErrorBanner(it) }
+    photoStatus?.let {
+        if (it.startsWith("Cannot")) ErrorBanner(it, "Dismiss", { controller.clearPhotoStatus() })
+        else Text(it, color = OrbitColors.AccentLight, style = MaterialTheme.typography.bodyMedium)
+    }
 
     OrbitCard(onClick = { nav.goTab(OrbitTab.Stats) }) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {

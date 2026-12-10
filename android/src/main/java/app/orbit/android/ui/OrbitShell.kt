@@ -2,6 +2,7 @@ package app.orbit.android.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -70,7 +71,7 @@ fun OrbitShell(controller: LinkController) {
     val sendFiles = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
         uris.forEach(controller::sendFile)
     }
-    val pickPhoto = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+    val pickPhoto = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         uri?.let(controller::setOwnPhoto)
     }
     var tabName by rememberSaveable { mutableStateOf(OrbitTab.Home.name) }
@@ -176,7 +177,7 @@ fun OrbitShell(controller: LinkController) {
                     }
                 }
                 when (tab) {
-                    OrbitTab.Home -> HomeScreen(controller, state, setup, (context.applicationContext as app.orbit.android.OrbitApp).updates, nav, { pickPhoto.launch("image/*") }, { sendFiles.launch("*/*") })
+                    OrbitTab.Home -> HomeScreen(controller, state, setup, (context.applicationContext as app.orbit.android.OrbitApp).updates, nav, { pickPhoto.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }, { sendFiles.launch("*/*") })
                     OrbitTab.Features -> FeaturesScreen(state, nav)
                     OrbitTab.Stats -> StatsScreen(controller, state, nav)
                     OrbitTab.Devices -> DevicesScreen(controller, state, nav)
