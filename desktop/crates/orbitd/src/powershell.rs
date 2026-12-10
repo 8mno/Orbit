@@ -21,6 +21,19 @@ pub const WRITE_CLIPBOARD_SCRIPT: &str =
     "[Console]::InputEncoding = [System.Text.UTF8Encoding]::new($false); \
 $t = [Console]::In.ReadToEnd(); Set-Clipboard -Value $t";
 
+/// Prints the clipboard picture as base64 PNG, or exits with an error when there is none.
+pub const READ_IMAGE_SCRIPT: &str = "Add-Type -AssemblyName System.Windows.Forms; Add-Type -AssemblyName System.Drawing; \
+$img = [System.Windows.Forms.Clipboard]::GetImage(); if ($null -eq $img) { exit 3 }; \
+$ms = New-Object System.IO.MemoryStream; $img.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png); \
+[Console]::Out.Write([Convert]::ToBase64String($ms.ToArray()))";
+
+/// Puts a picture, sent as base64 on stdin, on the clipboard.
+pub const WRITE_IMAGE_SCRIPT: &str =
+    "Add-Type -AssemblyName System.Windows.Forms; Add-Type -AssemblyName System.Drawing; \
+$bytes = [Convert]::FromBase64String([Console]::In.ReadToEnd().Trim()); \
+$ms = New-Object System.IO.MemoryStream(, $bytes); \
+[System.Windows.Forms.Clipboard]::SetImage([System.Drawing.Image]::FromStream($ms))";
+
 pub const TOAST_SCRIPT: &str = "$ErrorActionPreference = 'Stop'; \
 [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null; \
 $xml = [Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent([Windows.UI.Notifications.ToastTemplateType]::ToastText02); \
@@ -42,6 +55,7 @@ pub async fn run(
         .args([
             "-NoProfile",
             "-NonInteractive",
+            "-STA",
             "-ExecutionPolicy",
             "Bypass",
             "-Command",
