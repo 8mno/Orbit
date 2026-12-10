@@ -33,7 +33,7 @@ a small native window (Rust with `egui` or Tauri) or a web UI served by the daem
 one UI for Windows and macOS. Either choice is a new front end; the daemon can be ported first and driven by
 `orbitctl`.
 
-Suggested order: control channel, config paths, clipboard, notifications, input, capture, UI, installer. Each step
+Done so far: config folder (`%APPDATA%\Orbit`, unit-tested in CI). Suggested order for the rest: control channel, clipboard, notifications, input, capture, UI, installer. Each step
 is testable in CI on `windows-latest` except the parts that need a real desktop session.
 
 ## macOS PC

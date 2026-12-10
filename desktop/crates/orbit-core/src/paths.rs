@@ -12,10 +12,22 @@ pub fn config_dir() -> PathBuf {
             return PathBuf::from(xdg).join("orbit");
         }
     }
+    if cfg!(windows) {
+        if let Some(dir) = windows_config_dir(env::var_os("APPDATA").as_deref()) {
+            return dir;
+        }
+    }
     match env::var_os("HOME") {
         Some(home) => PathBuf::from(home).join(".config").join("orbit"),
         None => PathBuf::from(".orbit"),
     }
+}
+
+/// `%APPDATA%\Orbit` on Windows; `None` when `APPDATA` is missing or empty.
+pub fn windows_config_dir(appdata: Option<&std::ffi::OsStr>) -> Option<PathBuf> {
+    appdata
+        .filter(|value| !value.is_empty())
+        .map(|value| PathBuf::from(value).join("Orbit"))
 }
 
 /// Unix socket used by `orbitctl` to talk to the running daemon.
@@ -36,4 +48,25 @@ pub fn mirror_socket_path() -> PathBuf {
         }
     }
     config_dir().join("orbit-mirror.sock")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::windows_config_dir;
+    use std::ffi::OsStr;
+    use std::path::PathBuf;
+
+    #[test]
+    fn windows_config_lives_under_appdata() {
+        assert_eq!(
+            windows_config_dir(Some(OsStr::new("appdata"))),
+            Some(PathBuf::from("appdata").join("Orbit"))
+        );
+    }
+
+    #[test]
+    fn missing_or_empty_appdata_gives_nothing() {
+        assert_eq!(windows_config_dir(None), None);
+        assert_eq!(windows_config_dir(Some(OsStr::new(""))), None);
+    }
 }
