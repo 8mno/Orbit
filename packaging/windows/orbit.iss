@@ -45,6 +45,8 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueName: 
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""Orbit"""; Flags: runhidden
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""Orbit"" dir=in action=allow program=""{app}\orbitd.exe"" profile=any remoteip=localsubnet enable=yes"; Flags: runhidden
 Filename: "{app}\Orbit.exe"; Description: "Start Orbit"; Flags: nowait postinstall skipifsilent
+; After a silent update the installer opens Orbit again by itself.
+Filename: "{app}\Orbit.exe"; Flags: nowait runasoriginaluser; Check: WizardSilent
 
 [UninstallRun]
 Filename: "{sys}\taskkill.exe"; Parameters: "/IM orbitd.exe /F"; Flags: runhidden; RunOnceId: "StopOrbitService"
