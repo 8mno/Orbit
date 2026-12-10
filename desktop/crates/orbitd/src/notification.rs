@@ -25,6 +25,17 @@ pub async fn notify_local(title: String, body: String) {
 }
 
 async fn notify_send(app_name: &str, title: &str, body: &str) -> Result<(), String> {
+    if cfg!(windows) {
+        let heading = if title.is_empty() { app_name } else { title };
+        return crate::powershell::run(
+            crate::powershell::TOAST_SCRIPT,
+            &[("ORBIT_TITLE", heading), ("ORBIT_BODY", body)],
+            None,
+            4096,
+        )
+        .await
+        .map(|_| ());
+    }
     let mut command = Command::new("notify-send");
     // `--` keeps a title or body that starts with a dash from being read as an option.
     command.args([

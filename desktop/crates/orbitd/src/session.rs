@@ -10,6 +10,11 @@ use tokio::process::Command;
 
 pub fn prepare(command: &mut Command) {
     command.kill_on_drop(true);
+    #[cfg(windows)]
+    {
+        // No console window flashing up for every helper program.
+        command.creation_flags(0x0800_0000);
+    }
     if std::env::var_os("DISPLAY").is_none_or(|value| value.is_empty()) {
         command.env("DISPLAY", ":0");
     }

@@ -42,7 +42,9 @@ impl IncomingTransfer {
             return Err("invalid SHA-256 digest".into());
         }
 
-        let home = std::env::var_os("HOME").ok_or("HOME is not set")?;
+        let home = std::env::var_os("HOME")
+            .or_else(|| std::env::var_os("USERPROFILE"))
+            .ok_or("HOME is not set")?;
         let directory = PathBuf::from(home).join("Downloads").join("Orbit");
         fs::create_dir_all(&directory)
             .await
