@@ -123,3 +123,49 @@ jobs:
       - run: cargo test --locked -p orbit-core -p orbit-net
       - name: Build the daemon and its command-line tool
         run: cargo build --locked -p orbitd -p orbitctl
+
+  windows-app:
+    # The Windows build of Orbit: service, command-line tool and window, zipped. Not blocking while
+    # the Windows version is young; the zip is attached to the run so it can be tried.
+    runs-on: windows-latest
+    continue-on-error: true
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust
+        run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: cargo build --release --locked -p orbitd -p orbitctl
+      - name: The service answers orbitctl
+        shell: pwsh
+        run: |
+          $env:ORBIT_CONFIG_DIR = Join-Path $PWD "smoke-config"
+          $daemon = Start-Process target\release\orbitd.exe -ArgumentList "--port","17998" -PassThru -WindowStyle Hidden
+          Start-Sleep -Seconds 4
+          target\release\orbitctl.exe status
+          $code = $LASTEXITCODE
+          Stop-Process -Id $daemon.Id -Force
+          if ($code -ne 0) { exit 1 }
+      - name: Install window packaging tools
+        run: pip install pyinstaller "qrcode[pil]"
+      - name: Open the window
+        run: python windows/orbit-win.py --selftest
+      - name: Build Orbit.exe
+        run: pyinstaller --noconsole --onefile --name Orbit --distpath ../dist-win/Orbit windows/orbit-win.py
+      - name: Assemble the download
+        shell: pwsh
+        run: |
+          Copy-Item target\release\orbitd.exe ..\dist-win\Orbit\
+          Copy-Item target\release\orbitctl.exe ..\dist-win\Orbit\
+          Compress-Archive -Path ..\dist-win\Orbit -DestinationPath ..\dist-win\Orbit-windows-x64.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: orbit-windows-x64
+          path: dist-win/Orbit-windows-x64.zip

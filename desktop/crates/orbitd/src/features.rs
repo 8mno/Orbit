@@ -172,14 +172,22 @@ pub fn parse_utc_offset(text: &str) -> Option<i32> {
 /// Keeps the local time zone offset current so quiet hours follow the clock and daylight saving.
 pub async fn keep_timezone_fresh(state: Arc<crate::state::State>) {
     loop {
-        let output = tokio::process::Command::new("date")
-            .arg("+%z")
-            .output()
-            .await;
-        if let Ok(output) = output {
-            if let Some(minutes) = parse_utc_offset(&String::from_utf8_lossy(&output.stdout)) {
-                state.features.set_tz_offset_minutes(minutes);
-            }
+        let text = if cfg!(windows) {
+            crate::powershell::run("(Get-Date).ToString('zzz').Replace(':', '')", &[], None, 64)
+                .await
+                .ok()
+        } else {
+            tokio::process::Command::new("date")
+                .arg("+%z")
+                .output()
+                .await
+                .ok()
+                .map(|output| output.stdout)
+        };
+        if let Some(minutes) =
+            text.and_then(|bytes| parse_utc_offset(&String::from_utf8_lossy(&bytes)))
+        {
+            state.features.set_tz_offset_minutes(minutes);
         }
         tokio::time::sleep(std::time::Duration::from_secs(600)).await;
     }

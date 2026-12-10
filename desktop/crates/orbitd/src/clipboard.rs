@@ -14,6 +14,16 @@ pub async fn write_text(text: &str) -> Result<(), String> {
     if text.len() > MAX_LARGE_TEXT_BYTES {
         return Err("clipboard text exceeds the 10 MiB limit".into());
     }
+    if cfg!(windows) {
+        return crate::powershell::run(
+            crate::powershell::WRITE_CLIPBOARD_SCRIPT,
+            &[],
+            Some(text.as_bytes()),
+            0,
+        )
+        .await
+        .map(|_| ());
+    }
     let mut command = Command::new("xclip");
     command
         .args(["-selection", "clipboard", "-i"])
@@ -41,6 +51,16 @@ pub async fn write_text(text: &str) -> Result<(), String> {
 }
 
 pub async fn read_text() -> Result<String, String> {
+    if cfg!(windows) {
+        let bytes = crate::powershell::run(
+            crate::powershell::READ_CLIPBOARD_SCRIPT,
+            &[],
+            None,
+            MAX_LARGE_TEXT_BYTES,
+        )
+        .await?;
+        return String::from_utf8(bytes).map_err(|_| "desktop clipboard is not valid UTF-8".into());
+    }
     let bytes = xclip_output(&["-selection", "clipboard", "-o"], MAX_LARGE_TEXT_BYTES)
         .await
         .map_err(|e| e.replace("picture", "text"))?;
@@ -63,6 +83,9 @@ pub fn image_mime(bytes: &[u8]) -> Option<&'static str> {
 
 pub async fn write_image(bytes: &[u8]) -> Result<(), String> {
     let mime = image_mime(bytes).ok_or("the picture is not a PNG or JPEG")?;
+    if cfg!(windows) {
+        return Err("pictures are not synced on Windows yet".into());
+    }
     if bytes.len() > MAX_IMAGE_BYTES {
         return Err("the picture is larger than 10 MiB".into());
     }
@@ -127,6 +150,9 @@ async fn xclip_output(args: &[&str], limit: usize) -> Result<Vec<u8>, String> {
 
 /// The picture on the desktop clipboard, if it holds a PNG or a JPEG.
 pub async fn read_image() -> Result<Vec<u8>, String> {
+    if cfg!(windows) {
+        return Err("pictures are not synced on Windows yet".into());
+    }
     let targets = xclip_output(&["-selection", "clipboard", "-t", "TARGETS", "-o"], 4096).await;
     let targets = String::from_utf8_lossy(&targets.unwrap_or_default()).into_owned();
     let mime = ["image/png", "image/jpeg"]
