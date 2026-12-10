@@ -71,6 +71,8 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
     // Android before 10 has no TLS 1.3 in the system; Orbit Link needs it.
     implementation("org.conscrypt:conscrypt-android:2.5.3")
+    // Scans the pairing QR code inside the app; the scanner itself runs in Google Play services.
+    implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
