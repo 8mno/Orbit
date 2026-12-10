@@ -1,8 +1,8 @@
 use std::io::{Read, Write};
-use std::os::unix::net::UnixStream;
 use std::process::ExitCode;
 
-use orbit_core::{paths, StatusReply};
+use orbit_core::ipc::{self, Endpoint};
+use orbit_core::StatusReply;
 
 const USAGE: &str =
     "usage: orbitctl status | doctor | accept | reject | unpair <device id> | send-file <device id> <path> | send-clipboard <device id> | send-text <device id> <text> | notify <device-id> <title> <message> | remote-enable | remote-disable | remote <device-id> back|home|tap <x> <y>|swipe <x1> <y1> <x2> <y2> [duration]|text <text>";
@@ -90,6 +90,12 @@ fn main() -> ExitCode {
     }
 }
 
+#[cfg(not(unix))]
+fn doctor() -> Result<(), String> {
+    Err("doctor is not available on Windows yet".to_string())
+}
+
+#[cfg(unix)]
 fn doctor() -> Result<(), String> {
     use std::os::unix::process::CommandExt;
     let error = std::process::Command::new("orbit-doctor").exec();
@@ -99,11 +105,10 @@ fn doctor() -> Result<(), String> {
 }
 
 fn request(command: &str) -> Result<String, String> {
-    let path = paths::control_socket_path();
-    let mut stream = UnixStream::connect(&path).map_err(|e| {
+    let mut stream = ipc::connect(Endpoint::Control).map_err(|e| {
         format!(
             "cannot reach orbitd at {} ({e}); is it running?",
-            path.display()
+            ipc::describe(Endpoint::Control)
         )
     })?;
     stream

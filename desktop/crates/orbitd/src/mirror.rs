@@ -11,7 +11,6 @@ use std::time::Instant;
 use orbit_core::{MirrorStatus, Packet};
 use serde_json::{json, Value};
 use tokio::io::AsyncWriteExt;
-use tokio::net::UnixStream;
 use tokio::sync::mpsc;
 
 use crate::state::State;
@@ -218,7 +217,10 @@ impl MirrorHub {
 }
 
 /// Serves the window on the mirror socket until it disconnects or the session ends.
-pub async fn serve_viewer(state: Arc<State>, mut stream: UnixStream) {
+pub async fn serve_viewer<S>(state: Arc<State>, mut stream: S)
+where
+    S: tokio::io::AsyncWrite + Unpin,
+{
     let (id, mut receiver) = state.mirror.attach();
     if let Some(device_id) = state.mirror.device() {
         let _ = state

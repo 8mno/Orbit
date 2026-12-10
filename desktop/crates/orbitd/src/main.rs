@@ -3,12 +3,13 @@ use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
+use orbit_core::ipc::Endpoint;
 use orbit_core::paths;
 use orbit_net::{tls, Identity, TrustStore};
 use orbitd::control::handle_control;
+use orbitd::ipc::Listener;
 use orbitd::{handle_peer, BoxError, State, DEFAULT_PORT};
-use tokio::net::{TcpListener, UnixListener};
-use tokio::signal::unix::{signal, SignalKind};
+use tokio::net::TcpListener;
 use tokio_rustls::TlsAcceptor;
 
 #[tokio::main(flavor = "current_thread")]
@@ -86,17 +87,10 @@ async fn run() -> Result<(), BoxError> {
     let mut mdns_tick = tokio::time::interval(Duration::from_secs(3));
 
     let listener = TcpListener::bind(("0.0.0.0", port)).await?;
-    let socket_path = paths::control_socket_path();
-    let _ = std::fs::remove_file(&socket_path);
-    let control = UnixListener::bind(&socket_path)?;
-    let mirror_path = paths::mirror_socket_path();
-    let _ = std::fs::remove_file(&mirror_path);
-    let mirror_listener = UnixListener::bind(&mirror_path)?;
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&mirror_path, std::fs::Permissions::from_mode(0o600));
-    }
-    let mut sigterm = signal(SignalKind::terminate())?;
+    let control = Listener::bind(Endpoint::Control).await?;
+    let mirror_listener = Listener::bind(Endpoint::Mirror).await?;
+    let shutdown = shutdown_signal();
+    tokio::pin!(shutdown);
 
     eprintln!(
         "orbitd: device {} ({}) listening on port {port}",
@@ -122,7 +116,7 @@ async fn run() -> Result<(), BoxError> {
             }
             accepted = control.accept() => {
                 match accepted {
-                    Ok((stream, _)) => {
+                    Ok(stream) => {
                         let state = state.clone();
                         tokio::spawn(async move {
                             if let Err(e) = handle_control(state, stream).await {
@@ -134,21 +128,39 @@ async fn run() -> Result<(), BoxError> {
                 }
             }
             accepted = mirror_listener.accept() => {
-                if let Ok((stream, _)) = accepted {
+                if let Ok(stream) = accepted {
                     let state = state.clone();
                     tokio::spawn(orbitd::mirror::serve_viewer(state, stream));
                 }
             }
             _ = mdns_tick.tick() => mdns.refresh(&state),
-            _ = tokio::signal::ctrl_c() => break,
-            _ = sigterm.recv() => break,
+            _ = &mut shutdown => break,
         }
     }
 
-    let _ = std::fs::remove_file(&socket_path);
-    let _ = std::fs::remove_file(&mirror_path);
+    control.cleanup();
+    mirror_listener.cleanup();
     mdns.stop();
     Ok(())
+}
+
+/// Resolves when the user presses Ctrl+C or, on Unix, when the service manager asks to stop.
+#[cfg(unix)]
+async fn shutdown_signal() {
+    use tokio::signal::unix::{signal, SignalKind};
+    let Ok(mut terminate) = signal(SignalKind::terminate()) else {
+        let _ = tokio::signal::ctrl_c().await;
+        return;
+    };
+    tokio::select! {
+        _ = tokio::signal::ctrl_c() => {}
+        _ = terminate.recv() => {}
+    }
+}
+
+#[cfg(not(unix))]
+async fn shutdown_signal() {
+    let _ = tokio::signal::ctrl_c().await;
 }
 
 /// LAN discovery. Best-effort: a missing interface or mDNS failure must not prevent manually
