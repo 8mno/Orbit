@@ -1,5 +1,7 @@
 # Installing Orbit
 
+Orbit is free software under the GNU General Public License, version 3 or later (see `LICENSE`).
+
 ## Android
 
 Download `orbit-android.apk` from the latest release and open it. Orbit also updates itself from the releases page.
