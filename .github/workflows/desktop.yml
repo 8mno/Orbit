@@ -180,10 +180,12 @@ jobs:
       - name: Install build tools
         run: |
           apt-get update
-          DEBIAN_FRONTEND=noninteractive apt-get install -y git ca-certificates build-essential debhelper devscripts dpkg-dev cargo rustc pkg-config python3 xz-utils lintian
-          apt-cache search '^cargo-1' | sort -V | tail -8; for v in 1.85 1.86 1.87 1.88 1.89 1.90; do apt-cache policy cargo-$v | sed -n '1,3p'; done
+          DEBIAN_FRONTEND=noninteractive apt-get install -y git ca-certificates build-essential debhelper devscripts dpkg-dev cargo-1.89 rustc-1.89 pkg-config python3 xz-utils lintian
+          /usr/lib/rust-1.89/bin/cargo --version
       - uses: actions/checkout@v4
       - name: Build the source package
+        env:
+          CARGO: /usr/lib/rust-1.89/bin/cargo
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           scripts/build-debian-source.sh 0.0.1 jammy "$GITHUB_WORKSPACE/dist-debian"

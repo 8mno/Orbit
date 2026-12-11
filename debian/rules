@@ -4,6 +4,9 @@
 include /usr/share/dpkg/pkg-info.mk
 
 export CARGO_HOME = $(CURDIR)/debian/cargo-home
+# Ubuntu 22.04 ships an old default Rust; the versioned toolchain is a build dependency.
+RUST = /usr/lib/rust-1.89/bin
+export PATH := $(RUST):$(PATH)
 
 %:
 	dh $@

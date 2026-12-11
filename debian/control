@@ -2,7 +2,7 @@ Source: orbit
 Section: net
 Priority: optional
 Maintainer: 8mno <8mno@users.noreply.github.com>
-Build-Depends: debhelper-compat (= 13), cargo, rustc, pkg-config, python3
+Build-Depends: debhelper-compat (= 13), cargo-1.89, rustc-1.89, pkg-config, python3
 Standards-Version: 4.6.2
 Homepage: https://github.com/8mno/Orbit
 Rules-Requires-Root: no

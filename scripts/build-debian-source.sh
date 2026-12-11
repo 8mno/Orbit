@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds a Debian source package (.dsc + orig tarball + debian tarball) with the Rust crates vendored,
 # ready for a PPA upload. Usage: scripts/build-debian-source.sh <version> <series> [output dir]
-# Needs git, cargo, dpkg-dev, debhelper and network access (for `cargo vendor`).
+# Needs git, cargo (set CARGO to a path to pick one), dpkg-dev, debhelper and network access (for `cargo vendor`).
 set -euo pipefail
 
 VERSION="${1:?version, for example 0.1.28}"
@@ -16,9 +16,8 @@ mkdir -p "$TREE" "$OUT"
 git -C "$ROOT" archive HEAD | tar -x -C "$TREE"
 rm -rf "$TREE/android" "$TREE/docs" "$TREE/.github" "$TREE/debian" "$TREE/desktop/target"
 
-# Older cargo (Ubuntu 22.04) cannot read lock file version 4; the content is the same for registry-only crates.
-sed -i 's/^version = 4$/version = 3/' "$TREE/desktop/Cargo.lock"
-(cd "$TREE/desktop" && cargo vendor --locked ../vendor > /dev/null)
+CARGO="${CARGO:-cargo}"
+(cd "$TREE/desktop" && "$CARGO" vendor --locked ../vendor > /dev/null)
 
 mkdir -p "$OUT"
 tar -C "$WORK" -cJf "$OUT/orbit_${VERSION}.orig.tar.xz" "orbit-$VERSION"
