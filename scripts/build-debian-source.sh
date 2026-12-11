@@ -19,6 +19,16 @@ rm -rf "$TREE/android" "$TREE/docs" "$TREE/.github" "$TREE/debian" "$TREE/deskto
 CARGO="${CARGO:-cargo}"
 (cd "$TREE/desktop" && "$CARGO" vendor --locked ../vendor > /dev/null)
 
+# dpkg-source drops *.orig files, which would break cargo's checksum check; forget them up front.
+find "$TREE/vendor" -name '*.orig' -delete
+python3 - "$TREE/vendor" <<'PY'
+import json, pathlib, sys
+for path in pathlib.Path(sys.argv[1]).glob("*/.cargo-checksum.json"):
+    data = json.loads(path.read_text())
+    data["files"] = {name: digest for name, digest in data["files"].items() if not name.endswith(".orig")}
+    path.write_text(json.dumps(data))
+PY
+
 mkdir -p "$OUT"
 tar -C "$WORK" -cJf "$WORK/orbit_${VERSION}.orig.tar.xz" "orbit-$VERSION"
 
