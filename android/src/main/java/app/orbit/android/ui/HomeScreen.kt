@@ -6,15 +6,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Create
-import androidx.compose.material.icons.filled.Email
-import androidx.compose.material.icons.filled.LocationOn
-import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.Notifications
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Phone
-import androidx.compose.material.icons.filled.Send
-import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -30,13 +23,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.size
 import app.orbit.android.link.ActivityEntry
 import app.orbit.android.link.ActivityKind
 import app.orbit.android.link.LinkController
 import app.orbit.android.link.LinkState
 import app.orbit.android.ui.theme.OrbitColors
+import app.orbit.android.ui.theme.OrbitIcons
 
 /** Home tab: this phone, the connected PC, quick actions, device info and recent activity (docs/UI_SPEC.md 3.3). */
 @Composable
@@ -70,9 +66,13 @@ fun HomeScreen(
         else Text(it, color = OrbitColors.AccentLight, style = MaterialTheme.typography.bodyMedium)
     }
 
-    OrbitCard(onClick = { nav.goTab(OrbitTab.Stats) }) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            Avatar(ownPhoto?.asImageBitmap(), controller.deviceName, 64, Modifier.clickable(onClick = onPickPhoto))
+    OrbitCard {
+        Row(
+            modifier = Modifier.fillMaxWidth().clickable(role = Role.Button, onClickLabel = "Open stats") { nav.goTab(OrbitTab.Stats) },
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Avatar(ownPhoto?.asImageBitmap(), controller.deviceName, 64)
             Column(modifier = Modifier.weight(1f)) {
                 Text("This device", color = OrbitColors.AccentLight, style = MaterialTheme.typography.labelLarge)
                 Text(controller.deviceName, color = OrbitColors.Text, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
@@ -81,6 +81,7 @@ fun HomeScreen(
                     color = OrbitColors.TextMuted,
                 )
             }
+            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = OrbitColors.TextMuted)
         }
         Row {
             TextButton(onClick = onPickPhoto) { Text("Change photo") }
@@ -102,7 +103,7 @@ fun HomeScreen(
         } else {
             val peerPhoto = remember(version, connected.peer.deviceId) { controller.photos.peer(connected.peer.deviceId) }
             Row(
-                modifier = Modifier.fillMaxWidth().clickable { nav.open("device/${connected.peer.deviceId}") },
+                modifier = Modifier.fillMaxWidth().clickable(role = Role.Button) { nav.open("device/${connected.peer.deviceId}") },
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(16.dp),
             ) {
@@ -119,22 +120,22 @@ fun HomeScreen(
     OrbitCard {
         SectionTitle("Quick actions")
         val enabled = connected != null
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            ActionTile("Send Files", Icons.Filled.Send, enabled, onSendFiles, Modifier.weight(1f))
-            ActionTile("Share Link", Icons.Filled.Share, true, { nav.open("share") }, Modifier.weight(1f))
+        TileRow {
+            ActionTile("Send Files", OrbitIcons.Upload, enabled, onSendFiles, Modifier.weight(1f))
+            ActionTile("Share Link", OrbitIcons.Link, true, { nav.open("share") }, Modifier.weight(1f))
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            ActionTile("Sync Clipboard", Icons.Filled.Create, enabled, { controller.sendClipboard() }, Modifier.weight(1f))
-            ActionTile("Send Text", Icons.Filled.Email, true, { nav.open("share") }, Modifier.weight(1f))
+        TileRow {
+            ActionTile("Sync Clipboard", OrbitIcons.Clipboard, enabled, { controller.sendClipboard() }, Modifier.weight(1f))
+            ActionTile("Send Text", OrbitIcons.Message, true, { nav.open("share") }, Modifier.weight(1f))
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            ActionTile("Use as touchpad", Icons.Filled.LocationOn, true, { nav.open("remote") }, Modifier.weight(1f))
-            ActionTile("View Notifications", Icons.Filled.Notifications, true, { nav.open("notifications") }, Modifier.weight(1f))
+        TileRow {
+            ActionTile("Use as touchpad", OrbitIcons.Mouse, true, { nav.open("remote") }, Modifier.weight(1f))
+            ActionTile("View Notifications", OrbitIcons.Bell, true, { nav.open("notifications") }, Modifier.weight(1f))
         }
         var quietOn by remember { mutableStateOf(controller.quiet.enabled) }
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            ActionTile("PC screen", Icons.Filled.PlayArrow, enabled, { nav.open("pcscreen") }, Modifier.weight(1f))
-            ActionTile(if (quietOn) "Quiet mode: on" else "Quiet mode: off", Icons.Filled.Lock, true, {
+        TileRow {
+            ActionTile("PC screen", OrbitIcons.Screen, enabled, { nav.open("pcscreen") }, Modifier.weight(1f))
+            ActionTile(if (quietOn) "Quiet mode: on" else "Quiet mode: off", OrbitIcons.Moon, true, {
                 quietOn = !quietOn
                 controller.quiet.enabled = quietOn
             }, Modifier.weight(1f))
@@ -146,7 +147,7 @@ fun HomeScreen(
     OrbitCard {
         SectionTitle("Recent activity", if (activity.size > 5) (if (showAll) "Show less" else "See all") else null) { showAll = !showAll }
         if (activity.isEmpty()) {
-            EmptyState(Icons.Filled.Send, "Nothing yet. Files you send or receive show up here.")
+            EmptyState(OrbitIcons.Wifi, "Nothing yet. Files you send or receive show up here.")
         } else {
             (if (showAll) activity else activity.take(5)).forEach { entry -> ActivityRow(entry) }
         }
@@ -181,15 +182,15 @@ fun DeviceInfoCard(battery: PhoneBattery?) {
 
 @Composable
 fun ActivityRow(entry: ActivityEntry) {
-    val marker = when (entry.kind) {
-        ActivityKind.Connection -> "●"
-        ActivityKind.FileSent -> "↑"
-        ActivityKind.FileReceived -> "↓"
-        ActivityKind.Failure -> "!"
+    val (icon, description) = when (entry.kind) {
+        ActivityKind.Connection -> OrbitIcons.Wifi to "Connection"
+        ActivityKind.FileSent -> OrbitIcons.Upload to "Sent"
+        ActivityKind.FileReceived -> OrbitIcons.Download to "Received"
+        ActivityKind.Failure -> OrbitIcons.AlertCircle to "Failed"
     }
     val color = if (entry.kind == ActivityKind.Failure) OrbitColors.Warning else OrbitColors.AccentLight
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(marker, color = color)
+        Icon(icon, contentDescription = description, tint = color, modifier = Modifier.size(20.dp))
         Text(entry.text, color = OrbitColors.Text, modifier = Modifier.weight(1f))
         Text(relativeTime(entry.at), color = OrbitColors.TextMuted, style = MaterialTheme.typography.bodySmall)
     }

@@ -4,20 +4,16 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.List
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.Phone
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -37,6 +33,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -45,13 +43,14 @@ import app.orbit.android.link.LinkController
 import app.orbit.android.link.receiveFolderLabel
 import app.orbit.android.link.LinkState
 import app.orbit.android.ui.theme.OrbitColors
+import app.orbit.android.ui.theme.OrbitIcons
 import kotlinx.coroutines.delay
 
 enum class OrbitTab(val label: String, val icon: ImageVector) {
-    Home("Home", Icons.Filled.Home),
-    Features("Features", Icons.AutoMirrored.Filled.List),
-    Stats("Stats", Icons.Filled.Info),
-    Devices("Devices", Icons.Filled.Phone),
+    Home("Home", OrbitIcons.Home),
+    Features("Features", OrbitIcons.Apps),
+    Stats("Stats", OrbitIcons.Battery),
+    Devices("Devices", OrbitIcons.Devices),
 }
 
 /** Navigation handle passed to screens. Pages are strings such as "files" or "settings/about" (docs/UI_SPEC.md section 2). */
@@ -163,17 +162,21 @@ fun OrbitShell(controller: LinkController) {
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Column {
-                        Text(
-                            if (tab == OrbitTab.Home) "Orbit" else tab.label,
-                            style = MaterialTheme.typography.headlineMedium,
-                            color = OrbitColors.Text,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        if (tab == OrbitTab.Home) Text(stateSummary(state).first, color = OrbitColors.AccentLight)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        if (tab == OrbitTab.Home) Image(OrbitIcons.Mark, contentDescription = null, modifier = Modifier.size(44.dp))
+                        Column {
+                            Text(
+                                if (tab == OrbitTab.Home) "Orbit" else tab.label,
+                                style = MaterialTheme.typography.headlineMedium,
+                                color = OrbitColors.Text,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.semantics { heading() },
+                            )
+                            if (tab == OrbitTab.Home) Text(stateSummary(state).first, color = OrbitColors.AccentLight)
+                        }
                     }
                     IconButton(onClick = { page = "settings" }) {
-                        Icon(Icons.Filled.Settings, contentDescription = "Settings", tint = OrbitColors.Text)
+                        Icon(OrbitIcons.Sliders, contentDescription = "Settings", tint = OrbitColors.Text)
                     }
                 }
                 when (tab) {
@@ -236,7 +239,7 @@ fun OrbitShell(controller: LinkController) {
             },
             confirmButton = {
                 androidx.compose.material3.Button(enabled = !pairing.youAccepted, onClick = { controller.acceptPairing() }) {
-                    Text("Codes match")
+                    Text("Confirm match")
                 }
             },
             dismissButton = {

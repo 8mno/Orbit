@@ -43,13 +43,14 @@ Legend used for every screen: **Exists** (already in the app), **Partial** (some
 | accent | #8B5CF6 | primary buttons, selection, progress |
 | accentLight | #B794FA | links, active icon, focus ring |
 | accentDeep | #4F46E5 | pressed state |
+| accentStrong | #7C3AED | fill behind white text: primary buttons, selected tabs (white on it is 5.7:1; white on accent is only 4.2:1) |
 | text | #EDEAF7 | primary text |
 | textMuted | #9B96B3 | secondary text, captions |
 | online | #34D399 | connected, success |
 | warning | #FBBF24 | needs attention |
 | error (new) | #F87171 | failures, destructive actions |
 
-Contrast: text on background and on surface passes WCAG AA; textMuted is for secondary text of 12 sp / 12 px and above only.
+Contrast: text on background and on surface passes WCAG AA; textMuted is for secondary text of 12 sp / 12 px and above only. Text on a filled accent uses accentStrong with white, never accent. Disabled button text stays at 4.5:1 or better so it can still be read. Desktop keyboard focus is a 2 px accentLight outline.
 
 ### 1.3 Typography
 - Android: Roboto (system default), desktop: system sans (Cantarell/Ubuntu on Mint). No bundled fonts.
@@ -63,9 +64,9 @@ Contrast: text on background and on surface passes WCAG AA; textMuted is for sec
 - Desktop window: min 900x600, default 1000x680, sidebar 220 px fixed.
 
 ### 1.5 Icons
-One outline icon set at 1.5 px stroke, 20 px (desktop) / 24 dp (Android), monochrome, tinted by token. Android uses Material Symbols outlined; desktop uses the GTK symbolic icons that map to the same meaning. Icon vocabulary (identical meaning on both): home, file/send, clipboard, bell, remote (mouse), battery/status, devices, settings, info, link, text, check, warning, error, refresh, trash, lock.
+One outline icon set at 1.5 px stroke, 20 px (desktop) / 24 dp (Android), monochrome, tinted by token. Android draws them from `OrbitIcons.kt` (own 24 dp outline paths, no icon dependency); desktop uses the GTK symbolic icons that map to the same meaning. Text glyphs (arrows, dots, ticks) are never used as icons. Icon vocabulary (identical meaning on both): home, file/send, clipboard, bell, remote (mouse), battery/status, devices, settings, info, link, text, check, warning, error, refresh, trash, lock.
 
-Brand: `branding/orbit-mark.svg` (ring + dot). Used on onboarding, About, launcher icon and tray.
+Brand: `branding/orbit-mark.svg` (ring + dot). Used in the Android Home header (`OrbitIcons.Mark`), the desktop sidebar and window icon (`orbit` icon), onboarding, About, launcher icon and tray.
 
 ### 1.7 Shared components
 

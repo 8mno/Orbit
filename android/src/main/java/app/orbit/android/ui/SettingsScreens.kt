@@ -13,15 +13,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.Notifications
-import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Send
-import androidx.compose.material.icons.filled.Settings as SettingsIcon
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -40,6 +31,9 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.material3.Icon
+import androidx.compose.foundation.layout.size
+import app.orbit.android.ui.theme.OrbitIcons
 import app.orbit.android.link.Identity
 import app.orbit.android.link.LinkController
 import app.orbit.android.link.receiveFolderLabel
@@ -50,17 +44,17 @@ import app.orbit.android.ui.theme.OrbitColors
 fun SettingsHomeScreen(nav: Nav) {
     ScreenHeader("Settings", nav.back)
     OrbitCard {
-        NavRow("General", "Device name", Icons.Filled.SettingsIcon, { nav.open("settings/general") })
-        NavRow("Features", "Turn off what you do not use", Icons.Filled.Check, { nav.open("settings/features") })
-        NavRow("Files", "Where received files go", Icons.Filled.Send, { nav.open("settings/files") })
-        NavRow("Notifications", "Choose which alerts Orbit shows", Icons.Filled.Notifications, { nav.open("settings/notifications") })
-        NavRow("Permissions", "What Orbit needs to keep connected", Icons.Filled.Check, { nav.open("settings/permissions") })
-        NavRow("Privacy", "Network scope, forget devices", Icons.Filled.Lock, { nav.open("settings/privacy") })
-        NavRow("Backup", "Save pairing and settings to a file", Icons.Filled.Lock, { nav.open("settings/backup") })
-        NavRow("Updates", "Version and automatic checks", Icons.Filled.Refresh, { nav.open("settings/updates") })
-        NavRow("Advanced", "Identity and connection details", Icons.Filled.Person, { nav.open("settings/advanced") })
-        NavRow("Setup guide", "Walk through the permissions again", Icons.Filled.Check, { nav.open("guide") })
-        NavRow("About Orbit", null, Icons.Filled.Info, { nav.open("settings/about") })
+        NavRow("General", "Device name", OrbitIcons.Sliders, { nav.open("settings/general") })
+        NavRow("Features", "Turn off what you do not use", OrbitIcons.Toggles, { nav.open("settings/features") })
+        NavRow("Files", "Where received files go", OrbitIcons.Folder, { nav.open("settings/files") })
+        NavRow("Notifications", "Choose which alerts Orbit shows", OrbitIcons.Bell, { nav.open("settings/notifications") })
+        NavRow("Permissions", "What Orbit needs to keep connected", OrbitIcons.Shield, { nav.open("settings/permissions") })
+        NavRow("Privacy", "Network scope, forget devices", OrbitIcons.Lock, { nav.open("settings/privacy") })
+        NavRow("Backup", "Save pairing and settings to a file", OrbitIcons.Archive, { nav.open("settings/backup") })
+        NavRow("Updates", "Version and automatic checks", OrbitIcons.Refresh, { nav.open("settings/updates") })
+        NavRow("Advanced", "Identity and connection details", OrbitIcons.Terminal, { nav.open("settings/advanced") })
+        NavRow("Setup guide", "Walk through the permissions again", OrbitIcons.CheckCircle, { nav.open("guide") })
+        NavRow("About Orbit", null, OrbitIcons.Info, { nav.open("settings/about") })
     }
 }
 
@@ -361,11 +355,15 @@ fun SetupRow(done: Boolean, title: String, actionLabel: String? = null, onAction
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(
-            (if (done) "✓ " else "○ ") + title,
-            color = if (done) OrbitColors.AccentLight else OrbitColors.Text,
-            modifier = Modifier.weight(1f),
-        )
+        Row(modifier = Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Icon(
+                if (done) OrbitIcons.CheckCircle else OrbitIcons.AlertCircle,
+                contentDescription = if (done) "Done" else "Needs attention",
+                tint = if (done) OrbitColors.Online else OrbitColors.Warning,
+                modifier = Modifier.size(20.dp),
+            )
+            Text(title, color = OrbitColors.Text)
+        }
         if (!done && actionLabel != null) SecondaryButton(actionLabel, onAction)
     }
 }

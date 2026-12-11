@@ -12,6 +12,9 @@ object OrbitColors {
     val SurfaceRaised = Color(0xFF181428)
     val Border = Color(0xFF2A2342)
     val Accent = Color(0xFF8B5CF6)
+
+    /** Fill for buttons and selected tabs: white text on it is 5.7:1 (on [Accent] it is only 4.2:1). */
+    val AccentStrong = Color(0xFF7C3AED)
     val AccentLight = Color(0xFFB794FA)
     val AccentDeep = Color(0xFF4F46E5)
     val Text = Color(0xFFEDEAF7)
@@ -22,8 +25,8 @@ object OrbitColors {
 }
 
 private val OrbitColorScheme = darkColorScheme(
-    primary = OrbitColors.Accent,
-    onPrimary = OrbitColors.Text,
+    primary = OrbitColors.AccentStrong,
+    onPrimary = Color.White,
     secondary = OrbitColors.AccentLight,
     tertiary = OrbitColors.AccentDeep,
     background = OrbitColors.Background,

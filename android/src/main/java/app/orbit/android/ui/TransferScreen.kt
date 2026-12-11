@@ -2,8 +2,6 @@ package app.orbit.android.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Send
 import androidx.compose.material3.Button
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
@@ -18,6 +16,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import app.orbit.android.ui.theme.OrbitIcons
 import app.orbit.android.link.ActivityKind
 import app.orbit.android.link.LinkController
 import app.orbit.android.link.receiveFolderLabel
@@ -45,7 +44,7 @@ fun TransferScreen(controller: LinkController, state: LinkState, nav: Nav, onSen
     when (tab) {
         0 -> {
             OrbitCard(onClick = if (connected) onSendFiles else null) {
-                EmptyState(Icons.Filled.Send, "Tap to choose files to send to your PC.")
+                EmptyState(OrbitIcons.Upload, "Tap to choose files to send to your PC.")
                 Muted("Supports all file types. There is no size limit; free space on the PC is the only limit.")
                 Button(enabled = connected, onClick = onSendFiles, modifier = Modifier.fillMaxWidth()) { Text("Choose files") }
             }
@@ -94,7 +93,7 @@ fun TransferScreen(controller: LinkController, state: LinkState, nav: Nav, onSen
             OrbitCard {
                 SectionTitle("Transfer history")
                 if (history.isEmpty()) {
-                    EmptyState(Icons.Filled.Send, "No transfers yet.")
+                    EmptyState(OrbitIcons.Archive, "No transfers yet.")
                 } else {
                     history.forEach { ActivityRow(it) }
                 }
