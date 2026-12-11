@@ -4,6 +4,7 @@ description = "Orbit Link protocol: packet type and newline-delimited JSON frami
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
+license.workspace = true
 
 [dependencies]
 serde.workspace = true

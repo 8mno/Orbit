@@ -29,6 +29,7 @@ install -Dm755 "$ROOT/packaging/orbit-doctor" "$PKG_ROOT/usr/bin/orbit-doctor"
 install -Dm644 "$ROOT/packaging/orbitd.service" "$PKG_ROOT/usr/lib/systemd/user/orbitd.service"
 install -Dm644 "$ROOT/packaging/orbit.desktop" "$PKG_ROOT/usr/share/applications/orbit.desktop"
 install -Dm644 "$ROOT/branding/orbit-mark.svg" "$PKG_ROOT/usr/share/icons/hicolor/scalable/apps/orbit.svg"
+install -Dm644 "$ROOT/LICENSE" "$PKG_ROOT/usr/share/doc/orbit/copyright"
 install -Dm644 "$ROOT/packaging/control" "$PKG_ROOT/DEBIAN/control"
 
 sed -i "s/@VERSION@/${ORBIT_VERSION:-$VERSION}/g; s/@ARCH@/$ARCH/g" "$PKG_ROOT/DEBIAN/control"

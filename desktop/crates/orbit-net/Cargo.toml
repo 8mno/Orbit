@@ -4,6 +4,7 @@ description = "Orbit device identity, trust store and pinned-certificate TLS con
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
+license.workspace = true
 
 [dependencies]
 orbit-core.workspace = true

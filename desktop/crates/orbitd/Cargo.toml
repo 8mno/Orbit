@@ -4,6 +4,7 @@ description = "Orbit daemon: accepts TLS connections from paired devices"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
+license.workspace = true
 
 [dependencies]
 orbit-core.workspace = true

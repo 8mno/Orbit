@@ -15,6 +15,7 @@ DisableProgramGroupPage=yes
 OutputDir=..\..\dist-win
 OutputBaseFilename=Orbit-Setup
 SetupIconFile=orbit.ico
+LicenseFile=..\..\LICENSE
 UninstallDisplayIcon={app}\Orbit.exe
 Compression=lzma2
 SolidCompression=yes
