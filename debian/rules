@@ -1,0 +1,36 @@
+#!/usr/bin/make -f
+# Builds offline from the crates vendored into the source package (vendor/).
+
+include /usr/share/dpkg/pkg-info.mk
+
+export CARGO_HOME = $(CURDIR)/debian/cargo-home
+
+%:
+	dh $@
+
+override_dh_auto_configure:
+	mkdir -p $(CARGO_HOME)
+	printf '[source.crates-io]\nreplace-with = "vendored-sources"\n\n[source.vendored-sources]\ndirectory = "$(CURDIR)/vendor"\n' > $(CARGO_HOME)/config.toml
+
+override_dh_auto_build:
+	cd desktop && cargo build --release --offline --workspace
+
+override_dh_auto_test:
+	cd desktop && cargo test --release --offline --workspace
+
+override_dh_auto_install:
+	install -Dm755 desktop/target/release/orbitd debian/orbit/usr/bin/orbitd
+	install -Dm755 desktop/target/release/orbitctl debian/orbit/usr/bin/orbitctl
+	install -Dm755 desktop/ui/orbit-ui.py debian/orbit/usr/bin/orbit-ui
+	install -Dm755 packaging/orbit-doctor debian/orbit/usr/bin/orbit-doctor
+	install -Dm644 packaging/orbitd.service debian/orbit/usr/lib/systemd/user/orbitd.service
+	install -Dm644 packaging/orbit.desktop debian/orbit/usr/share/applications/orbit.desktop
+	install -Dm644 branding/orbit-mark.svg debian/orbit/usr/share/icons/hicolor/scalable/apps/orbit.svg
+	mkdir -p debian/orbit/usr/share/orbit debian/orbit/usr/lib/systemd/user/default.target.wants
+	echo "$(DEB_VERSION_UPSTREAM)" > debian/orbit/usr/share/orbit/build
+	ln -s ../orbitd.service debian/orbit/usr/lib/systemd/user/default.target.wants/orbitd.service
+
+override_dh_dwz:
+
+override_dh_auto_clean:
+	rm -rf desktop/target debian/cargo-home

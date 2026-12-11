@@ -1,0 +1,17 @@
+Source: orbit
+Section: net
+Priority: optional
+Maintainer: 8mno <8mno@users.noreply.github.com>
+Build-Depends: debhelper-compat (= 13), cargo, rustc, pkg-config, python3
+Standards-Version: 4.6.2
+Homepage: https://github.com/8mno/Orbit
+Rules-Requires-Root: no
+
+Package: orbit
+Architecture: any
+Depends: ${shlibs:Depends}, ${misc:Depends}, python3, python3-gi, gir1.2-gtk-3.0, systemd, xclip, libnotify-bin, xdotool
+Recommends: qrencode, gir1.2-gst-plugins-base-1.0, gstreamer1.0-plugins-base, gstreamer1.0-plugins-good, gstreamer1.0-plugins-bad, gstreamer1.0-libav, gstreamer1.0-gtk3, ffmpeg
+Description: Local Android and Linux device integration
+ Orbit connects an Android phone and a Linux desktop over the local
+ network for secure pairing, file transfer, clipboard sharing, phone
+ notifications and remote control.
