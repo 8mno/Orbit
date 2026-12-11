@@ -20,7 +20,7 @@ CARGO="${CARGO:-cargo}"
 (cd "$TREE/desktop" && "$CARGO" vendor --locked ../vendor > /dev/null)
 
 mkdir -p "$OUT"
-tar -C "$WORK" -cJf "$OUT/orbit_${VERSION}.orig.tar.xz" "orbit-$VERSION"
+tar -C "$WORK" -cJf "$WORK/orbit_${VERSION}.orig.tar.xz" "orbit-$VERSION"
 
 cp -r "$ROOT/debian" "$TREE/debian"
 DEBVERSION="${VERSION}-1"
@@ -33,6 +33,6 @@ orbit ($DEBVERSION) $SERIES; urgency=medium
  -- 8mno <8mno@users.noreply.github.com>  $(date -R)
 LOG
 
-(cd "$TREE" && dpkg-buildpackage -S -us -uc -d)
+(cd "$TREE" && dpkg-buildpackage -S -sa -us -uc -d)
 mv "$WORK"/orbit_* "$OUT"/
 ls -l "$OUT"
