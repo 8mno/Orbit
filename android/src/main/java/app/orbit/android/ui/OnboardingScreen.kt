@@ -23,6 +23,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.material3.Icon
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.height
 import app.orbit.android.ui.theme.OrbitIcons
 import app.orbit.android.link.LinkController
 import app.orbit.android.ui.theme.OrbitColors
@@ -100,6 +101,7 @@ fun OnboardingScreen(controller: LinkController, setup: SetupStatus, nav: Nav) {
 
     ScreenHeader("Setup guide", nav.back)
     OrbitCard {
+        if (index == 0) OrbitLogo(Modifier.height(72.dp), lockup = true)
         Muted("Step ${index + 1} of ${steps.size}" + if (step.optional) " · optional" else "")
         SectionTitle(step.title)
         Muted(step.body)

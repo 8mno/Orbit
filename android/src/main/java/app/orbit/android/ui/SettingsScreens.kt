@@ -33,6 +33,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.material3.Icon
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.height
 import app.orbit.android.ui.theme.OrbitIcons
 import app.orbit.android.link.Identity
 import app.orbit.android.link.LinkController
@@ -335,10 +336,8 @@ fun SettingsPageScreen(id: String, controller: LinkController, setup: SetupStatu
             ScreenHeader("About Orbit", nav.back)
             val updater = remember { app.orbit.android.update.Updater(context) }
             OrbitCard {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("Orbit", style = MaterialTheme.typography.headlineMedium, color = OrbitColors.Text, fontWeight = FontWeight.SemiBold)
-                    Text("v${updater.installedVersion}", color = OrbitColors.AccentLight, modifier = Modifier.padding(top = 6.dp))
-                }
+                OrbitLogo(Modifier.height(72.dp), lockup = true)
+                Text("Version ${updater.installedVersion}", color = OrbitColors.AccentLight)
                 Muted("Connected. Together.")
                 Muted("A personal Android and Linux link, inspired by KDE Connect. KDE Connect is a separate project by the KDE community; Orbit shares no branding with it.")
                 LabeledValue("Source", "github.com/8mno/Orbit")

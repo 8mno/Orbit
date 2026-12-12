@@ -28,7 +28,11 @@ echo "${ORBIT_BUILD:-0}" > "$PKG_ROOT/usr/share/orbit/build"
 install -Dm755 "$ROOT/packaging/orbit-doctor" "$PKG_ROOT/usr/bin/orbit-doctor"
 install -Dm644 "$ROOT/packaging/orbitd.service" "$PKG_ROOT/usr/lib/systemd/user/orbitd.service"
 install -Dm644 "$ROOT/packaging/orbit.desktop" "$PKG_ROOT/usr/share/applications/orbit.desktop"
-install -Dm644 "$ROOT/branding/orbit-mark.svg" "$PKG_ROOT/usr/share/icons/hicolor/scalable/apps/orbit.svg"
+for size in 48 64 128 256 512; do
+  install -Dm644 "$ROOT/branding/icons/orbit-$size.png" "$PKG_ROOT/usr/share/icons/hicolor/${size}x${size}/apps/orbit.png"
+done
+install -Dm644 "$ROOT/branding/orbit-mark.png" "$PKG_ROOT/usr/share/orbit/orbit-mark.png"
+install -Dm644 "$ROOT/branding/orbit-lockup.png" "$PKG_ROOT/usr/share/orbit/orbit-lockup.png"
 install -Dm644 "$ROOT/LICENSE" "$PKG_ROOT/usr/share/doc/orbit/copyright"
 install -Dm644 "$ROOT/packaging/control" "$PKG_ROOT/DEBIAN/control"
 

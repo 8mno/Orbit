@@ -741,6 +741,31 @@ def label(text="", css=None, wrap=False, selectable=False, xalign=0):
     return widget
 
 
+def brand_asset(name):
+    """The Orbit logo files: next to a source checkout, in the installed package or inside an AppImage."""
+    here = Path(__file__).resolve()
+    for folder in (here.parents[2] / "branding", Path("/usr/share/orbit"), here.parents[1] / "share" / "orbit"):
+        candidate = folder / name
+        if candidate.is_file():
+            return str(candidate)
+    return None
+
+
+def brand_image(name, height, fallback_icon="network-workgroup-symbolic"):
+    """The real logo scaled to `height` pixels, or a theme icon when the file is not installed."""
+    path = brand_asset(name)
+    if path:
+        try:
+            pixbuf = GdkPixbuf.Pixbuf.new_from_file(path)
+            width = max(1, round(pixbuf.get_width() * height / pixbuf.get_height()))
+            image = Gtk.Image.new_from_pixbuf(pixbuf.scale_simple(width, height, GdkPixbuf.InterpType.BILINEAR))
+            image.get_accessible().set_name("Orbit")
+            return image
+        except GLib.Error:
+            pass
+    return icon_image(fallback_icon, height)
+
+
 def icon_image(name, size=18):
     theme = Gtk.IconTheme.get_default()
     if not theme.has_icon(name):
@@ -1312,6 +1337,12 @@ class OrbitWindow(Gtk.Window):
         # Smallest size the layout is designed for (docs/UI_SPEC.md 1.4).
         self.set_size_request(900, 600)
         self.set_icon_name("orbit")
+        icon_file = brand_asset("icons/orbit-128.png")
+        if icon_file:
+            try:
+                self.set_icon_from_file(icon_file)
+            except GLib.Error:
+                pass
         self.set_position(Gtk.WindowPosition.CENTER)
         self._rendered = None
         self._activity_rendered = None
@@ -1433,8 +1464,11 @@ class OrbitWindow(Gtk.Window):
         add_class(sidebar, "sidebar")
         brand = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
         brand.set_border_width(18)
-        brand.pack_start(icon_image("orbit" if Gtk.IconTheme.get_default().has_icon("orbit") else "network-workgroup-symbolic", 32), False, False, 0)
-        brand.pack_start(label("Orbit", "brand"), False, False, 0)
+        if brand_asset("orbit-lockup.png"):
+            brand.pack_start(brand_image("orbit-lockup.png", 46), False, False, 0)
+        else:
+            brand.pack_start(brand_image("orbit-mark.png", 28), False, False, 0)
+            brand.pack_start(label("Orbit", "brand"), False, False, 0)
         sidebar.pack_start(brand, False, False, 0)
 
         for lst in (self.nav_list, self.about_list):
@@ -1608,13 +1642,17 @@ class OrbitWindow(Gtk.Window):
         update_buttons.pack_start(self.restart_button, False, False, 0)
         self.update_card.pack_start(update_buttons, False, False, 0)
 
-        hero = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        hero = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=18)
         hero.set_border_width(18)
         add_class(hero, "hero")
         page.pack_start(hero, False, False, 0)
-        hero.pack_start(label("Orbit", "big"), False, False, 0)
+        hero.pack_start(brand_image("orbit-mark.png", 64), False, False, 0)
+        hero_text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        hero_text.set_valign(Gtk.Align.CENTER)
+        hero.pack_start(hero_text, True, True, 0)
+        hero_text.pack_start(label("Orbit", "big"), False, False, 0)
         self.home_summary = label("Looking for your devices…", "muted")
-        hero.pack_start(self.home_summary, False, False, 0)
+        hero_text.pack_start(self.home_summary, False, False, 0)
 
         cards = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14)
         page.pack_start(cards, False, False, 0)
@@ -1948,7 +1986,9 @@ class OrbitWindow(Gtk.Window):
         page = self.new_page("about", "About Orbit")
         box = card(8)
         page.pack_start(box, False, False, 0)
-        box.pack_start(label("Orbit", "big"), False, False, 0)
+        logo = brand_image("orbit-lockup.png", 84)
+        logo.set_halign(Gtk.Align.START)
+        box.pack_start(logo, False, False, 0)
         box.pack_start(label("Version {}".format(installed_version_label()), "accent"), False, False, 0)
         box.pack_start(label("Connected. Together.", "muted"), False, False, 0)
         box.pack_start(label("A personal Android and Linux link, inspired by KDE Connect. KDE Connect is a separate project by the KDE community; Orbit shares no branding with it.", "muted", wrap=True), False, False, 0)

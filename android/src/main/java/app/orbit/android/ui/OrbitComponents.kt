@@ -50,6 +50,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.res.painterResource
+import app.orbit.android.R
 import app.orbit.android.ui.theme.OrbitColors
 import app.orbit.android.ui.theme.OrbitIcons
 
@@ -258,6 +260,17 @@ fun ActionTile(label: String, icon: ImageVector, enabled: Boolean, onClick: () -
         Icon(icon, contentDescription = null, tint = if (enabled) OrbitColors.AccentLight else OrbitColors.TextMuted)
         Text(label, color = color, style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center)
     }
+}
+
+/** The real Orbit brand art (transparent PNGs in res/drawable-nodpi): the mark alone, or mark with wordmark. */
+@Composable
+fun OrbitLogo(modifier: Modifier = Modifier, lockup: Boolean = false) {
+    Image(
+        painter = painterResource(if (lockup) R.drawable.orbit_lockup else R.drawable.orbit_mark),
+        contentDescription = "Orbit",
+        contentScale = ContentScale.Fit,
+        modifier = modifier,
+    )
 }
 
 /** Header for a pushed screen: back arrow and title. */

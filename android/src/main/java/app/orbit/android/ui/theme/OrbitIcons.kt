@@ -52,30 +52,4 @@ object OrbitIcons {
     val Archive: ImageVector by lazy { outline("Archive", "M4 5h16v4H4z M5.5 9v9a1 1 0 0 0 1 1h11a1 1 0 0 0 1-1V9 M10 13h4") }
     val Toggles: ImageVector by lazy { outline("Toggles", "M8 7h8a5 5 0 0 1 0 10H8A5 5 0 0 1 8 7z M8 14.2a2.2 2.2 0 1 0 0-4.4a2.2 2.2 0 0 0 0 4.4z") }
     val Search: ImageVector by lazy { outline("Search", "M11 4a7 7 0 1 0 0 14a7 7 0 0 0 0-14z M16 16l4.5 4.5") }
-
-    /** The Orbit mark (ring, band, star) cropped to its own bounds; same geometry as branding/orbit-mark.svg. */
-    val Mark: ImageVector by lazy {
-        ImageVector.Builder(name = "OrbitMark", defaultWidth = 40.dp, defaultHeight = 40.dp, viewportWidth = 68f, viewportHeight = 68f).apply {
-            addGroup(translationX = -20f, translationY = -20f)
-            addPath(
-                pathData = addPathNodes("M54 35a19 19 0 1 0 0 38a19 19 0 1 0 0-38z"),
-                stroke = SolidColor(OrbitColors.Accent),
-                strokeLineWidth = 6f,
-            )
-            addGroup(rotate = -25f, pivotX = 54f, pivotY = 54f)
-            addPath(
-                pathData = addPathNodes("M23 54a31 6.5 0 1 0 62 0a31 6.5 0 1 0-62 0z"),
-                fill = SolidColor(OrbitColors.AccentLight),
-                stroke = SolidColor(OrbitColors.Background),
-                strokeLineWidth = 4f,
-                strokeLineJoin = StrokeJoin.Round,
-            )
-            clearGroup()
-            addPath(
-                pathData = addPathNodes("M52 38Q52 42 56 42Q52 42 52 46Q52 42 48 42Q52 42 52 38z"),
-                fill = SolidColor(OrbitColors.Accent),
-            )
-            clearGroup()
-        }.build()
-    }
 }

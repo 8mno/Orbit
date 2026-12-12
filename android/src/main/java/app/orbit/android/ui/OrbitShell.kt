@@ -4,14 +4,13 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
@@ -163,7 +162,7 @@ fun OrbitShell(controller: LinkController) {
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        if (tab == OrbitTab.Home) Image(OrbitIcons.Mark, contentDescription = null, modifier = Modifier.size(44.dp))
+                        if (tab == OrbitTab.Home) OrbitLogo(Modifier.height(40.dp))
                         Column {
                             Text(
                                 if (tab == OrbitTab.Home) "Orbit" else tab.label,
@@ -172,7 +171,7 @@ fun OrbitShell(controller: LinkController) {
                                 fontWeight = FontWeight.SemiBold,
                                 modifier = Modifier.semantics { heading() },
                             )
-                            if (tab == OrbitTab.Home) Text(stateSummary(state).first, color = OrbitColors.AccentLight)
+                            if (tab == OrbitTab.Home) stateSummary(state).let { (text, kind) -> StatusPill(kind, text) }
                         }
                     }
                     IconButton(onClick = { page = "settings" }) {
