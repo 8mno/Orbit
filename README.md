@@ -4,32 +4,43 @@
 
 <p align="center"><b>Connected. Together.</b></p>
 
-Orbit links an Android phone and a Linux or Windows computer over your own Wi-Fi. There is no account, no cloud and no analytics: the two devices talk to each other directly, with pinned TLS certificates and a pairing code you confirm on both screens.
+Orbit connects your Android phone and your computer so they work like one. Send a file, copy on one and paste on the other, see your phone's notifications on your screen, or use your phone as a mouse.
 
-It is a personal project inspired by KDE Connect, with its own protocol, design and code. It is not compatible with KDE Connect and shares no branding with it.
+Everything happens on your own Wi-Fi. There is no account to create and nothing is sent to the cloud.
 
-## What it does
+## What you can do
 
-- Send files both ways, with progress and integrity checks
-- Share the clipboard, links and text
-- Show phone notifications on the computer
-- Use the phone as a touchpad and keyboard, and control the phone from the computer
-- View the computer screen on the phone
-- Battery and device status, find my phone, quiet mode
-- Back up and restore pairing and settings
+| | |
+|---|---|
+| **Send files** | Drag a file to your phone or share one to your computer. Big files are fine. |
+| **Share text and links** | Send a link from your phone and open it on your computer, or the other way round. |
+| **Clipboard** | Copy on one device, paste on the other. |
+| **Notifications** | See your phone's notifications on your computer and reply from there. |
+| **Remote control** | Use your phone as a touchpad and keyboard, or control your phone from your computer. |
+| **See your screen** | View your computer's screen on your phone. |
+| **Find my phone** | Make your phone ring from your computer. |
+| **Quiet mode** | Pause pop-ups when you need to focus. |
 
-## Install
+## Get started
 
-See [docs/INSTALL.md](docs/INSTALL.md) for the Android APK, the Linux `.deb` and AppImage, and the Windows installer.
+1. **Install Orbit** on your phone and on your computer. Linux, Windows and Android are supported. Steps are in the [install guide](docs/INSTALL.md).
+2. **Connect both to the same Wi-Fi** and open Orbit on each.
+3. **Pair them.** Pick your computer on your phone. Both screens show the same code. If the codes match, tap confirm on both.
 
-## Design
+That's it. Orbit reconnects by itself whenever both devices are on the same network.
 
-[docs/BRAND.md](docs/BRAND.md) shows the logo, colours, icons and where each appears. The full screen-by-screen design is in [docs/UI_SPEC.md](docs/UI_SPEC.md).
+## Your privacy
 
-## Working on Orbit
+- No account, no sign-in, no tracking.
+- Your files and clipboard never leave your home network.
+- You choose what to share. Every feature can be switched off in Settings.
 
-Start with [AGENTS.md](AGENTS.md) and the files it lists. Protocol notes are in [docs/FILE_TRANSFER_PROTOCOL.md](docs/FILE_TRANSFER_PROTOCOL.md) and [docs/CHATGPT_HANDOFF.md](docs/CHATGPT_HANDOFF.md).
+## Looks
 
-## License
+The logo, colours and icons are on the [brand page](docs/BRAND.md).
 
-GNU General Public License, version 3 or later. See [LICENSE](LICENSE).
+## About
+
+Orbit is a personal project, inspired by KDE Connect but built separately with its own design. It is free software under the GNU General Public License, version 3 or later. See [LICENSE](LICENSE).
+
+Want to help build it? Start with [AGENTS.md](AGENTS.md).
