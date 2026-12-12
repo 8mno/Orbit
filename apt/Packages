@@ -1,0 +1,17 @@
+Package: orbit
+Version: 0.1.32
+Architecture: amd64
+Maintainer: Orbit Project
+Depends: libc6, python3, python3-gi, gir1.2-gtk-3.0, systemd, xclip, libnotify-bin, xdotool
+Recommends: qrencode, gir1.2-gst-plugins-base-1.0, gstreamer1.0-plugins-base, gstreamer1.0-plugins-good, gstreamer1.0-plugins-bad, gstreamer1.0-libav, gstreamer1.0-gtk3, ffmpeg
+Filename: ./orbit_0.1.32_amd64.deb
+Size: 1497444
+MD5sum: dd8a7231685d31d7be2db44a0407314b
+SHA1: d5a8d7dc73269dbcb14ea174ef0d7e42681f8161
+SHA256: 976f11f1dbe2b1c87edff5e173cd5b8fce898c219590e02ec3d78f83c3c8f24c
+Section: net
+Priority: optional
+Description: Local Android and Linux device integration
+ Orbit connects an Android phone and a Linux desktop over the local
+ network for secure pairing, file transfer, and clipboard sharing.
+
