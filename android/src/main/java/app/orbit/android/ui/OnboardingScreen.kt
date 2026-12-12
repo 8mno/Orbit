@@ -21,6 +21,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.compose.material3.Icon
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.height
+import app.orbit.android.ui.theme.OrbitIcons
 import app.orbit.android.link.LinkController
 import app.orbit.android.ui.theme.OrbitColors
 
@@ -97,11 +101,17 @@ fun OnboardingScreen(controller: LinkController, setup: SetupStatus, nav: Nav) {
 
     ScreenHeader("Setup guide", nav.back)
     OrbitCard {
+        if (index == 0) OrbitLogo(Modifier.height(72.dp), lockup = true)
         Muted("Step ${index + 1} of ${steps.size}" + if (step.optional) " · optional" else "")
         SectionTitle(step.title)
         Muted(step.body)
         if (step.action != null && step.actionLabel != null) {
-            if (done) Text("✓ Done", color = OrbitColors.AccentLight)
+            if (done) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(OrbitIcons.CheckCircle, contentDescription = null, tint = OrbitColors.Online, modifier = Modifier.size(20.dp))
+                    Text("Done", color = OrbitColors.Online)
+                }
+            }
             else SecondaryButton(step.actionLabel, step.action, modifier = Modifier.fillMaxWidth())
         }
     }

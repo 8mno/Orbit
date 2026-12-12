@@ -28,7 +28,11 @@ override_dh_auto_install:
 	install -Dm755 packaging/orbit-doctor debian/orbit/usr/bin/orbit-doctor
 	install -Dm644 packaging/orbitd.service debian/orbit/usr/lib/systemd/user/orbitd.service
 	install -Dm644 packaging/orbit.desktop debian/orbit/usr/share/applications/orbit.desktop
-	install -Dm644 branding/orbit-mark.svg debian/orbit/usr/share/icons/hicolor/scalable/apps/orbit.svg
+	for size in 48 64 128 256 512; do \
+		install -Dm644 branding/icons/orbit-$$size.png debian/orbit/usr/share/icons/hicolor/$${size}x$${size}/apps/orbit.png; \
+	done
+	install -Dm644 branding/orbit-mark.png debian/orbit/usr/share/orbit/orbit-mark.png
+	install -Dm644 branding/orbit-lockup.png debian/orbit/usr/share/orbit/orbit-lockup.png
 	mkdir -p debian/orbit/usr/share/orbit debian/orbit/usr/lib/systemd/user/default.target.wants
 	echo "$(DEB_VERSION_UPSTREAM)" > debian/orbit/usr/share/orbit/build
 	ln -s ../orbitd.service debian/orbit/usr/lib/systemd/user/default.target.wants/orbitd.service

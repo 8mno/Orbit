@@ -82,7 +82,8 @@ No fake battery, storage, activity, file-transfer, clipboard, notification, or r
 - `docs/design/logo-icon.png`: canonical square icon.
 - `docs/design/logo-banner.png`: canonical horizontal banner.
 - `docs/design/logo-banner-glow-offsystem.png`: old off-system variant; do not use.
-- `branding/orbit-mark.svg`: simplified redraw/approximation of the canonical mark.
+- `branding/orbit-mark.png`, `branding/orbit-lockup.png`, `branding/icons/`: the real logo cut from the canonical artwork with a transparent background; these are what the apps use. See `docs/BRAND.md`.
+- `branding/orbit-mark.svg`: older simplified redraw, kept only for the Windows icon script.
 - Dark UI palette: bg #07060D, surface #100D1C, raised #181428, border #2A2342, accent #8B5CF6, accent-light #B794FA, accent-deep #4F46E5, text #EDEAF7, muted #9B96B3; online state green.
 
 ### Intentional deviations from mockups

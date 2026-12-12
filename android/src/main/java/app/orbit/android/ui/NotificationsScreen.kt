@@ -5,10 +5,9 @@ import android.content.Intent
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.platform.LocalContext
+import app.orbit.android.ui.theme.OrbitIcons
 import app.orbit.android.link.LinkState
 
 /** Notifications (docs/UI_SPEC.md 3.6): mirror phone notifications to the PC. */
@@ -44,6 +43,6 @@ fun NotificationsScreen(state: LinkState, setup: SetupStatus, nav: Nav) {
     }
     OrbitCard {
         SectionTitle("Per-app filter")
-        EmptyState(Icons.Filled.Notifications, "Choosing which apps are mirrored is coming in a later update.")
+        EmptyState(OrbitIcons.Bell, "Choosing which apps are mirrored is coming in a later update.")
     }
 }

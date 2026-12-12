@@ -43,6 +43,7 @@ CSS = b"""
 window {
   background-color: #07060d;
   color: #edeaf7;
+  font-size: 14px;
 }
 headerbar {
   background: #100d1c;
@@ -61,7 +62,7 @@ headerbar {
 }
 .page-title {
   color: #edeaf7;
-  font-size: 22px;
+  font-size: 20px;
   font-weight: bold;
 }
 .muted {
@@ -90,19 +91,20 @@ button:hover {
   background: #221b38;
 }
 button:disabled {
-  color: #6b6684;
+  color: #8a85a3;
 }
 button.suggested-action {
-  background: #8b5cf6;
-  border-color: #8b5cf6;
+  background: #7c3aed;
+  border-color: #7c3aed;
   color: #ffffff;
 }
 button.suggested-action:hover {
-  background: #7c4dec;
+  background: #6d28d9;
 }
 button.suggested-action:disabled {
   background: #2e1f5e;
-  color: #8f86b3;
+  border-color: #2e1f5e;
+  color: #b0a8d0;
 }
 button.destructive-action {
   background: #181428;
@@ -119,7 +121,7 @@ button.tile {
 }
 .brand {
   color: #edeaf7;
-  font-size: 22px;
+  font-size: 20px;
   font-weight: bold;
 }
 .nav-list, .nav-list row {
@@ -150,7 +152,7 @@ button.tile {
 }
 .big {
   color: #edeaf7;
-  font-size: 22px;
+  font-size: 28px;
   font-weight: bold;
 }
 .strip {
@@ -246,7 +248,7 @@ stackswitcher button {
   padding: 8px 18px;
 }
 stackswitcher button:checked {
-  background: #8b5cf6;
+  background: #7c3aed;
   color: #ffffff;
 }
 entry, textview, textview text {
@@ -256,6 +258,17 @@ entry, textview, textview text {
 }
 scrolledwindow, viewport {
   background: transparent;
+}
+"""
+
+
+# Visible keyboard focus (docs/UI_SPEC.md 1.9). Kept apart from CSS so an unsupported property in it cannot affect the rest of the styling.
+FOCUS_CSS = b"""
+button:focus, entry:focus, switch:focus, stackswitcher button:focus, .nav-list row:focus {
+  outline-color: #b794fa;
+  outline-style: solid;
+  outline-width: 2px;
+  outline-offset: -2px;
 }
 """
 
@@ -728,6 +741,31 @@ def label(text="", css=None, wrap=False, selectable=False, xalign=0):
     return widget
 
 
+def brand_asset(name):
+    """The Orbit logo files: next to a source checkout, in the installed package or inside an AppImage."""
+    here = Path(__file__).resolve()
+    for folder in (here.parents[2] / "branding", Path("/usr/share/orbit"), here.parents[1] / "share" / "orbit"):
+        candidate = folder / name
+        if candidate.is_file():
+            return str(candidate)
+    return None
+
+
+def brand_image(name, height, fallback_icon="network-workgroup-symbolic"):
+    """The real logo scaled to `height` pixels, or a theme icon when the file is not installed."""
+    path = brand_asset(name)
+    if path:
+        try:
+            pixbuf = GdkPixbuf.Pixbuf.new_from_file(path)
+            width = max(1, round(pixbuf.get_width() * height / pixbuf.get_height()))
+            image = Gtk.Image.new_from_pixbuf(pixbuf.scale_simple(width, height, GdkPixbuf.InterpType.BILINEAR))
+            image.get_accessible().set_name("Orbit")
+            return image
+        except GLib.Error:
+            pass
+    return icon_image(fallback_icon, height)
+
+
 def icon_image(name, size=18):
     theme = Gtk.IconTheme.get_default()
     if not theme.has_icon(name):
@@ -855,9 +893,14 @@ def clear_children(container):
 
 
 def activity_row(entry):
-    markers = {"connection": "●", "sent": "↑", "received": "↓", "failure": "!"}
+    icons = {
+        "connection": "network-wireless-symbolic",
+        "sent": "go-up-symbolic",
+        "received": "go-down-symbolic",
+        "failure": "dialog-warning-symbolic",
+    }
     row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
-    marker = Gtk.Label(label=markers.get(entry.get("kind"), "•"))
+    marker = icon_image(icons.get(entry.get("kind"), "emblem-default-symbolic"), 16)
     add_class(marker, "warning-text" if entry.get("kind") == "failure" else "accent")
     row.pack_start(marker, False, False, 0)
     text = label(str(entry.get("text", "")))
@@ -1291,6 +1334,15 @@ class OrbitWindow(Gtk.Window):
     def __init__(self):
         super().__init__(title="Orbit")
         self.set_default_size(1000, 680)
+        # Smallest size the layout is designed for (docs/UI_SPEC.md 1.4).
+        self.set_size_request(900, 600)
+        self.set_icon_name("orbit")
+        icon_file = brand_asset("icons/orbit-128.png")
+        if icon_file:
+            try:
+                self.set_icon_from_file(icon_file)
+            except GLib.Error:
+                pass
         self.set_position(Gtk.WindowPosition.CENTER)
         self._rendered = None
         self._activity_rendered = None
@@ -1412,8 +1464,11 @@ class OrbitWindow(Gtk.Window):
         add_class(sidebar, "sidebar")
         brand = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
         brand.set_border_width(18)
-        brand.pack_start(icon_image("network-workgroup-symbolic", 26), False, False, 0)
-        brand.pack_start(label("Orbit", "brand"), False, False, 0)
+        if brand_asset("orbit-lockup.png"):
+            brand.pack_start(brand_image("orbit-lockup.png", 46), False, False, 0)
+        else:
+            brand.pack_start(brand_image("orbit-mark.png", 28), False, False, 0)
+            brand.pack_start(label("Orbit", "brand"), False, False, 0)
         sidebar.pack_start(brand, False, False, 0)
 
         for lst in (self.nav_list, self.about_list):
@@ -1587,13 +1642,17 @@ class OrbitWindow(Gtk.Window):
         update_buttons.pack_start(self.restart_button, False, False, 0)
         self.update_card.pack_start(update_buttons, False, False, 0)
 
-        hero = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        hero = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=18)
         hero.set_border_width(18)
         add_class(hero, "hero")
         page.pack_start(hero, False, False, 0)
-        hero.pack_start(label("Orbit", "big"), False, False, 0)
+        hero.pack_start(brand_image("orbit-mark.png", 64), False, False, 0)
+        hero_text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        hero_text.set_valign(Gtk.Align.CENTER)
+        hero.pack_start(hero_text, True, True, 0)
+        hero_text.pack_start(label("Orbit", "big"), False, False, 0)
         self.home_summary = label("Looking for your devices…", "muted")
-        hero.pack_start(self.home_summary, False, False, 0)
+        hero_text.pack_start(self.home_summary, False, False, 0)
 
         cards = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14)
         page.pack_start(cards, False, False, 0)
@@ -1927,7 +1986,9 @@ class OrbitWindow(Gtk.Window):
         page = self.new_page("about", "About Orbit")
         box = card(8)
         page.pack_start(box, False, False, 0)
-        box.pack_start(label("Orbit", "big"), False, False, 0)
+        logo = brand_image("orbit-lockup.png", 84)
+        logo.set_halign(Gtk.Align.START)
+        box.pack_start(logo, False, False, 0)
         box.pack_start(label("Version {}".format(installed_version_label()), "accent"), False, False, 0)
         box.pack_start(label("Connected. Together.", "muted"), False, False, 0)
         box.pack_start(label("A personal Android and Linux link, inspired by KDE Connect. KDE Connect is a separate project by the KDE community; Orbit shares no branding with it.", "muted", wrap=True), False, False, 0)
@@ -1961,7 +2022,7 @@ class OrbitWindow(Gtk.Window):
         rows = {}
         for name, title, builder in sections:
             body = card(14)
-            body.pack_start(label(title + " settings", "title"), False, False, 0)
+            body.pack_start(label(title, "title"), False, False, 0)
             builder(body)
             self.settings_stack.add_named(body, name)
             row = Gtk.ListBoxRow()
@@ -3243,13 +3304,18 @@ def installed_version_label():
 
 
 def main():
-    provider = Gtk.CssProvider()
-    provider.load_from_data(CSS)
-    Gtk.StyleContext.add_provider_for_screen(
-        Gdk.Screen.get_default(),
-        provider,
-        Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION,
-    )
+    for data in (CSS, FOCUS_CSS):
+        provider = Gtk.CssProvider()
+        try:
+            provider.load_from_data(data)
+        except GLib.Error as error:
+            print("orbit-ui: stylesheet part skipped: {}".format(error), file=sys.stderr)
+            continue
+        Gtk.StyleContext.add_provider_for_screen(
+            Gdk.Screen.get_default(),
+            provider,
+            Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION,
+        )
 
     window = OrbitWindow()
     window.show_all()

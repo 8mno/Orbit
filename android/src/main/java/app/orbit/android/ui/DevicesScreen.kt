@@ -11,9 +11,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Phone
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -33,6 +30,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.semantics.Role
+import app.orbit.android.ui.theme.OrbitIcons
 import app.orbit.android.link.DesktopDiscovery
 import app.orbit.android.link.LinkController
 import app.orbit.android.link.LinkState
@@ -114,13 +113,13 @@ fun DevicesScreen(controller: LinkController, state: LinkState, nav: Nav) {
     OrbitCard {
         SectionTitle("Paired devices")
         if (paired.isEmpty()) {
-            EmptyState(Icons.Filled.Phone, "No devices paired yet.")
+            EmptyState(OrbitIcons.Devices, "No devices paired yet.")
         } else {
             paired.forEach { device ->
                 val isConnected = (state as? LinkState.Connected)?.peer?.deviceId == device.deviceId
                 val photo = remember(version, device.deviceId) { controller.photos.peer(device.deviceId) }
                 Row(
-                    modifier = Modifier.fillMaxWidth().clickable { nav.open("device/${device.deviceId}") },
+                    modifier = Modifier.fillMaxWidth().clickable(role = Role.Button) { nav.open("device/${device.deviceId}") },
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
@@ -140,7 +139,7 @@ fun DevicesScreen(controller: LinkController, state: LinkState, nav: Nav) {
     OrbitCard {
         SectionTitle("Nearby PCs")
         if (discovered.isEmpty()) {
-            EmptyState(Icons.Filled.Search, "Searching this Wi-Fi network for Orbit PCs… Make sure both devices are on the same network.")
+            EmptyState(OrbitIcons.Search, "Searching this Wi-Fi network for Orbit PCs… Make sure both devices are on the same network.")
         } else {
             discovered.forEach { device ->
                 Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -199,7 +198,7 @@ fun DeviceDetailScreen(controller: LinkController, state: LinkState, deviceId: S
 
     ScreenHeader("Device", nav.back)
     if (device == null) {
-        EmptyState(Icons.Filled.Phone, "This device is no longer paired.", "Back to devices") { nav.goTab(OrbitTab.Devices) }
+        EmptyState(OrbitIcons.Devices, "This device is no longer paired.", "Back to devices") { nav.goTab(OrbitTab.Devices) }
         return
     }
     val isConnected = (state as? LinkState.Connected)?.peer?.deviceId == deviceId

@@ -25,8 +25,12 @@ echo "${ORBIT_BUILD:-0}" > "$APPDIR/usr/share/orbit/build"
 install -Dm755 "$ROOT/packaging/orbit-doctor" "$APPDIR/usr/bin/orbit-doctor"
 install -Dm755 "$ROOT/packaging/AppRun" "$APPDIR/AppRun"
 install -Dm644 "$ROOT/packaging/orbit-appimage.desktop" "$APPDIR/orbit.desktop"
-install -Dm644 "$ROOT/branding/orbit-mark.svg" "$APPDIR/orbit.svg"
-install -Dm644 "$ROOT/branding/orbit-mark.svg" "$APPDIR/usr/share/icons/hicolor/scalable/apps/orbit.svg"
+install -Dm644 "$ROOT/branding/icons/orbit-256.png" "$APPDIR/orbit.png"
+for size in 48 64 128 256 512; do
+  install -Dm644 "$ROOT/branding/icons/orbit-$size.png" "$APPDIR/usr/share/icons/hicolor/${size}x${size}/apps/orbit.png"
+done
+install -Dm644 "$ROOT/branding/orbit-mark.png" "$APPDIR/usr/share/orbit/orbit-mark.png"
+install -Dm644 "$ROOT/branding/orbit-lockup.png" "$APPDIR/usr/share/orbit/orbit-lockup.png"
 
 mkdir -p "$OUT_DIR"
 ARCH=x86_64 "$TOOL" --appimage-extract-and-run --no-appstream "$APPDIR" "$OUT_DIR/Orbit-x86_64.AppImage"
