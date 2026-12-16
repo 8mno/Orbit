@@ -37,6 +37,7 @@ TRANSFER_TIMEOUT = 3600.0
 RELEASE_API = "https://api.github.com/repos/8mno/Orbit/releases/latest"
 RELEASE_URL_PREFIX = "https://github.com/8mno/Orbit/releases/download/"
 CHECK_INTERVAL_SECONDS = 6 * 3600
+RESTART_DELAY_SECONDS = 2
 DEVICE_ID_RE = re.compile(r"^[0-9a-f]{32}$")
 
 CSS = b"""
@@ -3150,6 +3151,8 @@ class OrbitWindow(Gtk.Window):
             self.restart_button.show()
             self.update_button2.hide()
             self.restart_button2.show()
+            self.set_notice(message + " Reopening Orbit…")
+            GLib.timeout_add_seconds(RESTART_DELAY_SECONDS, self.restart_orbit, None)
         else:
             self.update_button.set_sensitive(True)
             self.update_button2.set_sensitive(True)
