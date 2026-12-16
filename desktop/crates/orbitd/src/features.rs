@@ -1,6 +1,7 @@
 //! Switches that let the user turn off what they do not need. They are stored in `features.json`
 //! in the config folder and checked by the daemon before it acts on something from the phone.
 
+use crate::sync::LockExt;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicI32, Ordering};
@@ -65,7 +66,7 @@ impl FeatureStore {
     }
 
     pub fn quiet_hours(&self) -> Option<QuietHours> {
-        *self.quiet_hours.lock().unwrap()
+        *self.quiet_hours.locked()
     }
 
     pub fn set_quiet_hours(&self, hours: Option<QuietHours>) -> Result<(), String> {
@@ -85,7 +86,7 @@ impl FeatureStore {
                 let _ = std::fs::remove_file(&file);
             }
         }
-        *self.quiet_hours.lock().unwrap() = hours;
+        *self.quiet_hours.locked() = hours;
         Ok(())
     }
 
@@ -116,16 +117,11 @@ impl FeatureStore {
     }
 
     pub fn enabled(&self, name: &str) -> bool {
-        self.values
-            .lock()
-            .unwrap()
-            .get(name)
-            .copied()
-            .unwrap_or(false)
+        self.values.locked().get(name).copied().unwrap_or(false)
     }
 
     pub fn set(&self, name: &str, enabled: bool) -> Result<(), String> {
-        let mut values = self.values.lock().unwrap();
+        let mut values = self.values.locked();
         let Some(slot) = values.get_mut(name) else {
             return Err(format!("unknown feature: {name}"));
         };
@@ -138,7 +134,7 @@ impl FeatureStore {
     }
 
     pub fn all(&self) -> BTreeMap<String, bool> {
-        self.values.lock().unwrap().clone()
+        self.values.locked().clone()
     }
 }
 

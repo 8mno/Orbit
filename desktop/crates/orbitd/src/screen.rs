@@ -4,6 +4,7 @@
 //! A slow link never stalls the daemon: frames that do not fit the connection's queue are dropped
 //! and everything after them is skipped until the next key frame (one per second).
 
+use crate::sync::LockExt;
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -33,20 +34,19 @@ pub struct ScreenShare {
 impl ScreenShare {
     pub fn status(&self) -> Option<ScreenShareStatus> {
         self.active
-            .lock()
-            .unwrap()
+            .locked()
             .as_ref()
             .map(|active| active.status.clone())
     }
 
     pub fn set_fps(&self, fps: u32) {
-        if let Some(active) = self.active.lock().unwrap().as_mut() {
+        if let Some(active) = self.active.locked().as_mut() {
             active.status.fps = fps;
         }
     }
 
     pub fn stop(&self) {
-        if let Some(active) = self.active.lock().unwrap().take() {
+        if let Some(active) = self.active.locked().take() {
             active.task.abort();
         }
     }
@@ -172,14 +172,14 @@ pub async fn start(state: Arc<State>, device_id: String, request: Request) -> Re
             .await;
         task_state.screen.finished(&task_device);
     });
-    *state.screen.active.lock().unwrap() = Some(Active { status, task });
+    *state.screen.active.locked() = Some(Active { status, task });
     Ok(())
 }
 
 impl ScreenShare {
     /// The capture ended by itself (ffmpeg exited); clears the entry.
     fn finished(&self, device_id: &str) {
-        let mut active = self.active.lock().unwrap();
+        let mut active = self.active.locked();
         if active
             .as_ref()
             .is_some_and(|current| current.status.device_id == device_id)

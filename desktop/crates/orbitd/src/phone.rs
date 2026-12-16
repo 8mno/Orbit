@@ -1,5 +1,6 @@
 //! What the daemon knows about the phone beyond files and clipboard: playback and "Find my phone".
 
+use crate::sync::LockExt;
 use std::sync::Mutex;
 
 use orbit_core::PhoneMediaStatus;
@@ -29,7 +30,7 @@ impl PhoneHub {
         let title = clip(&body["title"]);
         let artist = clip(&body["artist"]);
         let playing = body["playing"].as_bool().unwrap_or(false);
-        let mut media = self.media.lock().unwrap();
+        let mut media = self.media.locked();
         *media = if title.is_empty() && artist.is_empty() {
             None
         } else {
@@ -44,11 +45,11 @@ impl PhoneHub {
     }
 
     pub fn media(&self) -> Option<PhoneMediaStatus> {
-        self.media.lock().unwrap().clone()
+        self.media.locked().clone()
     }
 
     pub fn set_ringing(&self, device_id: &str, ringing: bool) {
-        let mut slot = self.ringing.lock().unwrap();
+        let mut slot = self.ringing.locked();
         if ringing {
             *slot = Some(device_id.to_string());
         } else if slot.as_deref() == Some(device_id) {
@@ -57,12 +58,12 @@ impl PhoneHub {
     }
 
     pub fn ringing(&self) -> Option<String> {
-        self.ringing.lock().unwrap().clone()
+        self.ringing.locked().clone()
     }
 
     pub fn device_gone(&self, device_id: &str) {
         self.set_ringing(device_id, false);
-        let mut media = self.media.lock().unwrap();
+        let mut media = self.media.locked();
         if media.as_ref().is_some_and(|m| m.device_id == device_id) {
             *media = None;
         }
