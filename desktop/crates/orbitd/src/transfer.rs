@@ -648,4 +648,168 @@ mod tests {
         assert!(missing.finish(None).await.is_err());
         tokio::fs::remove_dir_all(&directory).await.unwrap();
     }
+
+    async fn fresh_dir(name: &str) -> std::path::PathBuf {
+        let directory =
+            std::env::temp_dir().join(format!("orbit-transfer-{name}-{}", std::process::id()));
+        let _ = tokio::fs::remove_dir_all(&directory).await;
+        tokio::fs::create_dir_all(&directory).await.unwrap();
+        directory
+    }
+
+    fn names(directory: &std::path::Path) -> Vec<String> {
+        let mut found: Vec<String> = std::fs::read_dir(directory)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        found.sort();
+        found
+    }
+
+    #[tokio::test]
+    async fn an_empty_file_transfers() {
+        let directory = fresh_dir("empty").await;
+        let digest = format!("{:x}", Sha256::digest(b""));
+        let transfer =
+            IncomingTransfer::create_in(&directory, "empty-1", "empty.txt", 0, &digest, "")
+                .await
+                .unwrap();
+        let destination = transfer.finish(None).await.unwrap();
+        assert_eq!(tokio::fs::read(&destination).await.unwrap(), b"");
+        assert_eq!(names(&directory), vec!["empty.txt"]);
+        tokio::fs::remove_dir_all(&directory).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_duplicate_name_gets_a_numbered_suffix() {
+        let directory = fresh_dir("duplicate").await;
+        let bytes = b"same name twice";
+        let digest = format!("{:x}", Sha256::digest(bytes));
+        for id in ["dup-1", "dup-2", "dup-3"] {
+            let mut transfer = IncomingTransfer::create_in(
+                &directory,
+                id,
+                "photo.jpg",
+                bytes.len() as u64,
+                &digest,
+                "",
+            )
+            .await
+            .unwrap();
+            transfer.write_bytes(0, bytes).await.unwrap();
+            transfer.finish(None).await.unwrap();
+        }
+        assert_eq!(
+            names(&directory),
+            vec!["photo (1).jpg", "photo (2).jpg", "photo.jpg"]
+        );
+        tokio::fs::remove_dir_all(&directory).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_short_transfer_is_rejected_and_leaves_nothing_behind() {
+        let directory = fresh_dir("short").await;
+        let mut transfer =
+            IncomingTransfer::create_in(&directory, "short-1", "cut.bin", 100, &"0".repeat(64), "")
+                .await
+                .unwrap();
+        transfer.write_bytes(0, &[7u8; 40]).await.unwrap();
+        assert_eq!(transfer.received(), 40);
+        assert!(transfer.finish(None).await.is_err());
+        assert!(names(&directory).is_empty());
+        tokio::fs::remove_dir_all(&directory).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn data_beyond_the_announced_size_is_refused() {
+        let directory = fresh_dir("long").await;
+        let mut transfer =
+            IncomingTransfer::create_in(&directory, "long-1", "big.bin", 10, &"0".repeat(64), "")
+                .await
+                .unwrap();
+        assert!(transfer.write_bytes(0, &[1u8; 11]).await.is_err());
+        assert!(transfer.write_bytes(0, &[]).await.is_err());
+        transfer.cancel().await;
+        assert!(names(&directory).is_empty());
+        tokio::fs::remove_dir_all(&directory).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_dropped_connection_discards_a_plain_partial_file() {
+        let directory = fresh_dir("dropped").await;
+        let mut transfer =
+            IncomingTransfer::create_in(&directory, "drop-1", "half.bin", 100, &"0".repeat(64), "")
+                .await
+                .unwrap();
+        transfer.write_bytes(0, &[3u8; 30]).await.unwrap();
+        assert_eq!(names(&directory), vec![".drop-1.part"]);
+        drop(transfer);
+        assert!(names(&directory).is_empty());
+        tokio::fs::remove_dir_all(&directory).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_resumable_partial_survives_and_the_whole_file_is_verified() {
+        let directory = fresh_dir("resume").await;
+        let bytes: Vec<u8> = (0..200u8).collect();
+        let digest = format!("{:x}", Sha256::digest(&bytes));
+        let key = "a".repeat(64);
+
+        let mut first = IncomingTransfer::create_in(
+            &directory,
+            "resume-1",
+            "data.bin",
+            bytes.len() as u64,
+            &digest,
+            &key,
+        )
+        .await
+        .unwrap();
+        first.write_bytes(0, &bytes[..120]).await.unwrap();
+        drop(first);
+        assert_eq!(names(&directory), vec![format!(".orbit-{key}.part")]);
+
+        let mut second = IncomingTransfer::create_in(
+            &directory,
+            "resume-2",
+            "data.bin",
+            bytes.len() as u64,
+            &digest,
+            &key,
+        )
+        .await
+        .unwrap();
+        assert_eq!(second.received(), 120);
+        assert!(second.write_bytes(0, &bytes[..50]).await.is_err());
+        second.write_bytes(120, &bytes[120..]).await.unwrap();
+        let destination = second.finish(None).await.unwrap();
+        assert_eq!(tokio::fs::read(&destination).await.unwrap(), bytes);
+        assert_eq!(names(&directory), vec!["data.bin"]);
+        tokio::fs::remove_dir_all(&directory).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn resuming_with_corrupt_leftovers_fails_verification() {
+        let directory = fresh_dir("corrupt").await;
+        let bytes: Vec<u8> = (0..100u8).collect();
+        let digest = format!("{:x}", Sha256::digest(&bytes));
+        let key = "b".repeat(64);
+        std::fs::write(directory.join(format!(".orbit-{key}.part")), [255u8; 40]).unwrap();
+
+        let mut transfer = IncomingTransfer::create_in(
+            &directory,
+            "corrupt-1",
+            "data.bin",
+            bytes.len() as u64,
+            &digest,
+            &key,
+        )
+        .await
+        .unwrap();
+        assert_eq!(transfer.received(), 40);
+        transfer.write_bytes(40, &bytes[40..]).await.unwrap();
+        assert!(transfer.finish(None).await.is_err());
+        assert!(names(&directory).is_empty());
+        tokio::fs::remove_dir_all(&directory).await.unwrap();
+    }
 }
