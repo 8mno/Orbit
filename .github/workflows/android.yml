@@ -23,6 +23,16 @@ jobs:
       - name: Accept SDK licenses
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
       - run: ./gradlew testDebugUnitTest assembleDebug
+      - name: Android lint
+        # Reported but not blocking until the first report has been reviewed and the baseline is clean.
+        continue-on-error: true
+        run: ./gradlew lintDebug
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: orbit-android-lint-report
+          path: android/build/reports/lint-results-debug.*
+          if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         with:
           name: orbit-debug-apk
