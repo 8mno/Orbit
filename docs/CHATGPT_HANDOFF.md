@@ -4,6 +4,17 @@ Read these together: `docs/PROJECT_RULES.md`, `docs/CONTEXT.md`, this file, and 
 
 Orbit is a personal Android <-> Linux desktop app inspired by KDE Connect. Personal use only: no accounts, cloud, analytics, or subscription infrastructure. Repository: https://github.com/8mno/Orbit
 
+## Current status (2026-12-18)
+
+The sections below are a dated log written phase by phase; several statements in them ("remain absent", "not yet merged") were true when written and are no longer. This section is the current picture. Check the code before relying on either.
+
+- `main` contains the features listed in `README.md`: file transfer, text and links, clipboard (text and images), notification mirroring, remote input, screen viewing, find my phone, pairing from either device, backup and restore, and in-app update notices.
+- Platforms in the repository: Linux (`.deb`, AppImage, Debian source package), Windows (service, window, installer; its CI jobs are not blocking), Android (APK). The desktop window is `desktop/ui/orbit-ui.py` (GTK3 via PyGObject); the daemon and CLI are Rust.
+- License: GPL-3.0-or-later (`LICENSE`).
+- CI proves build, formatting, Clippy (`-D warnings`), unit tests and window smoke tests. It does not prove real-device behavior.
+- **Still not verified on the owner's hardware:** the checklist in `docs/DEVICE_ACCEPTANCE.md` (HiOS background survival, TLS interoperability, `orbitd` idle RAM and CPU on the Core 2, mirroring performance). Record pass/fail there before adding more features.
+- Known structural debt: `android/.../link/LinkController.kt` (about 1,750 lines) and `desktop/ui/orbit-ui.py` (about 3,300 lines) each hold many unrelated features and are candidates for splitting; Android lint runs in CI but is not blocking yet.
+
 ## Ground rules
 
 - Repository files are the source of truth. Inspect the actual file before changing it.
