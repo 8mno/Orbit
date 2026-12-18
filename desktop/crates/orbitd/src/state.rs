@@ -47,6 +47,7 @@ pub struct State {
     pub features: crate::features::FeatureStore,
     pub phone: crate::phone::PhoneHub,
     clipboard_history: Mutex<VecDeque<ClipboardItem>>,
+    clipboard_sync: Mutex<crate::clipboard_sync::SyncTracker>,
     notifications: Mutex<VecDeque<NotificationItem>>,
 }
 
@@ -79,6 +80,7 @@ impl State {
                 orbit_core::paths::config_dir().join("features.json"),
             ),
             clipboard_history: Mutex::new(VecDeque::new()),
+            clipboard_sync: Mutex::new(Default::default()),
             notifications: Mutex::new(VecDeque::new()),
         }
     }
@@ -375,6 +377,11 @@ impl State {
             find_phone: self.phone.ringing(),
             quiet_hours: self.features.quiet_hours(),
         }
+    }
+
+    /// Tracks the last clipboard text so automatic sync does not send it back.
+    pub fn clipboard_sync(&self) -> std::sync::MutexGuard<'_, crate::clipboard_sync::SyncTracker> {
+        self.clipboard_sync.locked()
     }
 
     /// Remembers a clipboard text that was received from or sent to the phone (newest first, 20 kept).

@@ -184,6 +184,7 @@ where
                     };
                     match result {
                         Ok(()) => {
+                            state.clipboard_sync().remember(text);
                             state.record_clipboard("received", text);
                             send(
                                 stream,
@@ -208,7 +209,10 @@ where
                         Err("Clipboard sync from the phone is turned off on this PC".to_string())
                     } else {
                         match std::str::from_utf8(&packet.payload) {
-                            Ok(text) => write_text(text).await.map(|()| text.len()),
+                            Ok(text) => write_text(text).await.map(|()| {
+                                state.clipboard_sync().remember(text);
+                                text.len()
+                            }),
                             Err(_) => Err("the text is not valid UTF-8".to_string()),
                         }
                     };

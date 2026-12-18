@@ -140,6 +140,7 @@ private sealed interface Command {
     data class AcceptIncomingFile(val uri: Uri?) : Command
     data object RejectIncomingFile : Command
     data object SendClipboard : Command
+    data object SendClipboardIfChanged : Command
     data class SendText(val text: String) : Command
     data class SendRemoteInput(val body: JSONObject) : Command
     data class StartPcScreen(val maxSize: Int, val fps: Int, val kbps: Int) : Command
@@ -221,6 +222,8 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
     }
 
     init {
+        (appContext.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
+            .addPrimaryClipChangedListener { syncClipboardIfChanged() }
         scope.launch {
             var wasConnected = false
             state.collect { current ->
@@ -454,6 +457,10 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
     var allowClipboardFromPc: Boolean
         get() = flag("allowClipboardFromPc")
         set(value) = setFlag("allowClipboardFromPc", value)
+    /** Send text copied on this phone to the PC by itself (only works while Orbit is on screen). */
+    var autoClipboardSync: Boolean
+        get() = flag("autoClipboardSync")
+        set(value) = setFlag("autoClipboardSync", value)
     var allowTextFromPc: Boolean
         get() = flag("allowTextFromPc")
         set(value) = setFlag("allowTextFromPc", value)
@@ -695,6 +702,13 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
     }
     fun rejectIncomingFile() = post(Command.RejectIncomingFile)
     fun sendClipboard() = post(Command.SendClipboard)
+
+    /** Sends the clipboard text if it changed since the last sync. Android only lets this succeed while Orbit has focus. */
+    fun syncClipboardIfChanged() = post(Command.SendClipboardIfChanged)
+
+    /** Last clipboard text sent to or received from the PC, so it is never sent back. */
+    @Volatile
+    private var lastSyncedClipboard: String? = null
 
     private val mutableShareStatus = MutableStateFlow<String?>(null)
     val shareStatus: StateFlow<String?> = mutableShareStatus.asStateFlow()
@@ -1198,6 +1212,7 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
                                         .put("reason", "Clipboard from the PC is turned off on the phone")))
                                 } else if (text.toByteArray(Charsets.UTF_8).size <= MAX_CLIPBOARD_BYTES) {
                                     val manager = appContext.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                    lastSyncedClipboard = text
                                     manager.setPrimaryClip(ClipData.newPlainText("Orbit", text))
                                     mutableClipboardStatus.value = "Clipboard received from desktop"
                                     send(Packet.create("orbit.clipboard.result", JSONObject().put("ok", true)))
@@ -1250,6 +1265,7 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
                                         .put("reason", "Receiving text is turned off on the phone")))
                                 } else if (text.isNotEmpty() && text.toByteArray(Charsets.UTF_8).size <= MAX_CLIPBOARD_BYTES) {
                                     val manager = appContext.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                    lastSyncedClipboard = text
                                     manager.setPrimaryClip(ClipData.newPlainText("Orbit", text))
                                     val link = text.trim().takeIf {
                                         (it.startsWith("https://") || it.startsWith("http://")) && it.none(Char::isWhitespace)
@@ -1632,6 +1648,18 @@ class LinkController(context: Context, private val scope: CoroutineScope) {
                                     send(Packet.create("orbit.clipboard.set", JSONObject().put("text", text)))
                                     mutableClipboardStatus.value = "Sending clipboard…"
                                 }
+                            }
+                        }
+
+                        Command.SendClipboardIfChanged -> if (mutableState.value is LinkState.Connected && autoClipboardSync) {
+                            val manager = appContext.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                            val clip = manager.primaryClip?.takeIf { it.itemCount > 0 && !it.description.hasMimeType("image/*") }
+                            val text = clip?.getItemAt(0)?.coerceToText(appContext)?.toString()
+                            if (!text.isNullOrBlank() && text != lastSyncedClipboard &&
+                                text.toByteArray(Charsets.UTF_8).size <= MAX_CLIPBOARD_BYTES
+                            ) {
+                                lastSyncedClipboard = text
+                                send(Packet.create("orbit.clipboard.set", JSONObject().put("text", text)))
                             }
                         }
 

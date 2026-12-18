@@ -2127,6 +2127,7 @@ class OrbitWindow(Gtk.Window):
 
     FEATURE_SWITCHES = [
         ("clipboardFromPhone", "Clipboard from the phone", "Let the phone put text and pictures on this computer's clipboard."),
+        ("clipboardAutoSync", "Send my clipboard to the phone automatically", "When you copy text here while a phone is connected, it is sent to the phone's clipboard. Pictures and long text still go by hand."),
         ("notificationsFromPhone", "Phone notifications", "Show the phone's notifications on this desktop."),
         ("filesFromPhone", "Receive files from the phone", "Turn off to refuse every file the phone sends."),
         ("textFromPhone", "Receive shared text and links", "Text and links shared from the phone's share sheet."),

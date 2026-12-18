@@ -83,6 +83,7 @@ async fn run() -> Result<(), BoxError> {
 
     let state = Arc::new(State::new(identity, device_name(), port, trust));
     tokio::spawn(orbitd::features::keep_timezone_fresh(state.clone()));
+    tokio::spawn(orbitd::clipboard_sync::run(state.clone()));
     let mut mdns = Mdns::default();
     let mut mdns_tick = tokio::time::interval(Duration::from_secs(3));
 
