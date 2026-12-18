@@ -17,6 +17,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -36,6 +37,9 @@ import app.orbit.android.link.DesktopDiscovery
 import app.orbit.android.link.LinkController
 import app.orbit.android.link.LinkState
 import app.orbit.android.ui.theme.OrbitColors
+import kotlinx.coroutines.delay
+
+private const val SEARCH_HELP_AFTER_MS = 15_000L
 
 /** Devices tab: paired PCs, nearby PCs and manual connection (docs/UI_SPEC.md 3.2, 3.9). */
 @Composable
@@ -52,6 +56,11 @@ fun DevicesScreen(controller: LinkController, state: LinkState, nav: Nav) {
     var host by rememberSaveable { mutableStateOf(controller.lastHost) }
     var port by rememberSaveable { mutableStateOf(controller.lastPort) }
     var manual by rememberSaveable { mutableStateOf(false) }
+    var searchedLong by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        delay(SEARCH_HELP_AFTER_MS)
+        searchedLong = true
+    }
     val paired = remember(state) { controller.trust.all() }
     val idle = state is LinkState.Idle || state is LinkState.Failed
 
@@ -139,7 +148,16 @@ fun DevicesScreen(controller: LinkController, state: LinkState, nav: Nav) {
     OrbitCard {
         SectionTitle("Nearby PCs")
         if (discovered.isEmpty()) {
-            EmptyState(OrbitIcons.Search, "Searching this Wi-Fi network for Orbit PCs… Make sure both devices are on the same network.")
+            if (searchedLong) {
+                EmptyState(
+                    OrbitIcons.Search,
+                    "No Orbit PC found on this Wi-Fi network.",
+                    if (manual) null else "Enter address manually",
+                ) { manual = true }
+                Muted("Check that both devices use the same Wi-Fi (not a guest network), that Orbit is running on the PC, and that the PC firewall allows port 17160.")
+            } else {
+                EmptyState(OrbitIcons.Search, "Searching this Wi-Fi network for Orbit PCs… Make sure both devices are on the same network.")
+            }
         } else {
             discovered.forEach { device ->
                 Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
