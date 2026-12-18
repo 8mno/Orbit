@@ -5,6 +5,7 @@
 //! frames are dropped instead, and everything after a dropped frame is skipped until the next
 //! key frame so the picture never shows corrupted references.
 
+use crate::sync::LockExt;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -63,7 +64,7 @@ fn number(body: &Value, key: &str) -> u32 {
 impl MirrorHub {
     /// A mirroring session was requested for this phone.
     pub fn begin(&self, device_id: &str) {
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.inner.locked();
         inner.config.clear();
         inner.waiting_key = true;
         inner.frames = 0;
@@ -84,7 +85,7 @@ impl MirrorHub {
 
     /// The phone reported a state change (consent given or denied, size changed, stopped).
     pub fn set_state(&self, device_id: &str, body: &Value) {
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.inner.locked();
         let state = body["state"].as_str().unwrap_or("error").to_string();
         let message: String = body["message"]
             .as_str()
@@ -117,7 +118,7 @@ impl MirrorHub {
 
     /// Handles one frame from the phone and forwards it to the viewer.
     pub fn frame(&self, device_id: &str, body: &Value, payload: &[u8]) -> FrameAction {
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.inner.locked();
         if inner
             .status
             .as_ref()
@@ -174,7 +175,7 @@ impl MirrorHub {
     }
 
     pub fn status(&self) -> Option<MirrorStatus> {
-        self.inner.lock().unwrap().status.clone()
+        self.inner.locked().status.clone()
     }
 
     pub fn device(&self) -> Option<String> {
@@ -183,7 +184,7 @@ impl MirrorHub {
 
     /// The session is over (stopped by the user or the phone went away).
     pub fn end(&self) {
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.inner.locked();
         inner.status = None;
         inner.config.clear();
         inner.viewer = None;
@@ -197,7 +198,7 @@ impl MirrorHub {
 
     fn attach(&self) -> (u64, mpsc::Receiver<Vec<u8>>) {
         let (sender, receiver) = mpsc::channel(VIEWER_QUEUE);
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.inner.locked();
         let id = inner.next_viewer;
         inner.next_viewer += 1;
         if !inner.config.is_empty() {
@@ -209,7 +210,7 @@ impl MirrorHub {
     }
 
     fn detach(&self, id: u64) {
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.inner.locked();
         if inner.viewer.as_ref().map(|(current, _)| *current) == Some(id) {
             inner.viewer = None;
         }

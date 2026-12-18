@@ -1,3 +1,4 @@
+use crate::sync::LockExt;
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
@@ -84,15 +85,14 @@ impl State {
 
     pub fn is_trusted_device(&self, device_id: &str) -> bool {
         self.trust
-            .lock()
-            .unwrap()
+            .locked()
             .devices()
             .iter()
             .any(|device| device.device_id == device_id)
     }
 
     pub fn is_trusted(&self, fingerprint: &str) -> bool {
-        self.trust.lock().unwrap().is_trusted(fingerprint)
+        self.trust.locked().is_trusted(fingerprint)
     }
 
     /// Registers a pairing request from the peer with the given certificate fingerprint.
@@ -102,7 +102,7 @@ impl State {
         fingerprint: &str,
         device_name: &str,
     ) -> Result<(String, oneshot::Receiver<bool>), Busy> {
-        let mut pending = self.pending.lock().unwrap();
+        let mut pending = self.pending.locked();
         if pending.is_some() {
             return Err(Busy);
         }
@@ -129,7 +129,7 @@ impl State {
             .fill(&mut bytes)
             .map_err(|_| "could not create a pairing token".to_string())?;
         let token: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
-        *self.invite.lock().unwrap() = Some((
+        *self.invite.locked() = Some((
             token.clone(),
             Instant::now() + Duration::from_secs(INVITE_SECONDS),
         ));
@@ -137,7 +137,7 @@ impl State {
     }
 
     pub fn end_invite(&self) {
-        *self.invite.lock().unwrap() = None;
+        *self.invite.locked() = None;
     }
 
     /// Whether an invitation is open (an expired one is closed on the way).
@@ -146,7 +146,7 @@ impl State {
     }
 
     pub fn invite_status(&self) -> Option<InviteStatus> {
-        let mut invite = self.invite.lock().unwrap();
+        let mut invite = self.invite.locked();
         match invite.as_ref() {
             Some((token, expires)) => {
                 let now = Instant::now();
@@ -183,20 +183,16 @@ impl State {
     }
 
     pub fn end_pairing(&self) {
-        *self.pending.lock().unwrap() = None;
+        *self.pending.locked() = None;
     }
 
     pub fn pending_info(&self) -> Option<PendingPairing> {
-        self.pending
-            .lock()
-            .unwrap()
-            .as_ref()
-            .map(|p| p.info.clone())
+        self.pending.locked().as_ref().map(|p| p.info.clone())
     }
 
     /// Answers the pending pairing request on behalf of the user.
     pub fn decide(&self, accept: bool) -> Result<(), String> {
-        let mut pending = self.pending.lock().unwrap();
+        let mut pending = self.pending.locked();
         let pending = pending.as_mut().ok_or("no pairing request is pending")?;
         let sender = pending
             .decision
@@ -208,14 +204,14 @@ impl State {
     }
 
     pub fn add_trusted(&self, device: PairedDevice) -> orbit_net::Result<()> {
-        let mut trust = self.trust.lock().unwrap();
+        let mut trust = self.trust.locked();
         trust.add(device);
         trust.save()
     }
 
     /// Updates a paired device's display name (the phone was renamed); saves only on change.
     pub fn rename_trusted(&self, device_id: &str, name: &str) -> orbit_net::Result<()> {
-        let mut trust = self.trust.lock().unwrap();
+        let mut trust = self.trust.locked();
         if trust.rename(device_id, name) {
             trust.save()?;
         }
@@ -224,14 +220,14 @@ impl State {
 
     /// Removes a paired device; returns whether it existed.
     pub fn unpair(&self, device_id: &str) -> orbit_net::Result<bool> {
-        let mut trust = self.trust.lock().unwrap();
+        let mut trust = self.trust.locked();
         let removed = trust.remove(device_id);
         if removed {
             trust.save()?;
-            self.device_status.lock().unwrap().remove(device_id);
+            self.device_status.locked().remove(device_id);
             self.phone.device_gone(device_id);
             // Stop routing packets to the device; its session ends at the next trust check.
-            self.connections.lock().unwrap().remove(device_id);
+            self.connections.locked().remove(device_id);
         }
         Ok(removed)
     }
@@ -247,19 +243,18 @@ impl State {
 
     pub fn update_device_status(&self, status: DeviceStatus) {
         self.device_status
-            .lock()
-            .unwrap()
+            .locked()
             .insert(status.device_id.clone(), status);
     }
 
     /// Registers the active authenticated session for a paired device.
     pub fn register_connection(&self, device_id: String, sender: mpsc::Sender<Packet>) {
-        self.connections.lock().unwrap().insert(device_id, sender);
+        self.connections.locked().insert(device_id, sender);
     }
 
     /// Removes a session only if it is still the current session for that device.
     pub fn unregister_connection(&self, device_id: &str, sender: &mpsc::Sender<Packet>) -> bool {
-        let mut connections = self.connections.lock().unwrap();
+        let mut connections = self.connections.locked();
         if connections
             .get(device_id)
             .is_some_and(|current| current.same_channel(sender))
@@ -278,8 +273,7 @@ impl State {
     ) -> oneshot::Receiver<Option<u64>> {
         let (sender, receiver) = oneshot::channel();
         self.outgoing_transfers
-            .lock()
-            .unwrap()
+            .locked()
             .insert(transfer_id, (device_id, sender));
         receiver
     }
@@ -287,7 +281,7 @@ impl State {
     /// `Some(offset)` accepts the transfer and says how many bytes the receiver already has;
     /// `None` rejects it.
     pub fn resolve_outgoing_transfer(&self, transfer_id: &str, accepted: Option<u64>) {
-        if let Some((_, sender)) = self.outgoing_transfers.lock().unwrap().remove(transfer_id) {
+        if let Some((_, sender)) = self.outgoing_transfers.locked().remove(transfer_id) {
             let _ = sender.send(accepted);
         }
     }
@@ -299,20 +293,19 @@ impl State {
     ) -> oneshot::Receiver<bool> {
         let (sender, receiver) = oneshot::channel();
         self.outgoing_results
-            .lock()
-            .unwrap()
+            .locked()
             .insert(transfer_id, (device_id, sender));
         receiver
     }
 
     pub fn resolve_outgoing_result(&self, transfer_id: &str, success: bool) {
-        if let Some((_, sender)) = self.outgoing_results.lock().unwrap().remove(transfer_id) {
+        if let Some((_, sender)) = self.outgoing_results.locked().remove(transfer_id) {
             let _ = sender.send(success);
         }
     }
 
     pub fn cancel_transfers_for_device(&self, device_id: &str) {
-        let mut approvals = self.outgoing_transfers.lock().unwrap();
+        let mut approvals = self.outgoing_transfers.locked();
         let approval_ids: Vec<String> = approvals
             .iter()
             .filter(|(_, (owner, _))| owner == device_id)
@@ -325,7 +318,7 @@ impl State {
         }
         drop(approvals);
 
-        let mut results = self.outgoing_results.lock().unwrap();
+        let mut results = self.outgoing_results.locked();
         let result_ids: Vec<String> = results
             .iter()
             .filter(|(_, (owner, _))| owner == device_id)
@@ -341,15 +334,14 @@ impl State {
     /// Queues a packet for the active authenticated session.
     /// Queues a packet without waiting; false when the connection is gone or its queue is full.
     pub fn try_send_to_device(&self, device_id: &str, packet: Packet) -> bool {
-        let sender = self.connections.lock().unwrap().get(device_id).cloned();
+        let sender = self.connections.locked().get(device_id).cloned();
         sender.is_some_and(|sender| sender.try_send(packet).is_ok())
     }
 
     pub async fn send_to_device(&self, device_id: &str, packet: Packet) -> Result<(), String> {
         let sender = self
             .connections
-            .lock()
-            .unwrap()
+            .locked()
             .get(device_id)
             .cloned()
             .ok_or_else(|| "device is not connected".to_string())?;
@@ -366,27 +358,15 @@ impl State {
             fingerprint: self.identity.fingerprint(),
             protocol_version: PROTOCOL_VERSION,
             port: self.port,
-            paired: self.trust.lock().unwrap().devices().to_vec(),
-            device_status: self
-                .device_status
-                .lock()
-                .unwrap()
-                .values()
-                .cloned()
-                .collect(),
+            paired: self.trust.locked().devices().to_vec(),
+            device_status: self.device_status.locked().values().cloned().collect(),
             remote_control_enabled: self.remote_control_enabled(),
             pending: self.pending_info(),
             invite: self.invite_status(),
-            connected: self.connections.lock().unwrap().keys().cloned().collect(),
-            activity: self.activity.lock().unwrap().iter().cloned().collect(),
-            clipboard_history: self
-                .clipboard_history
-                .lock()
-                .unwrap()
-                .iter()
-                .cloned()
-                .collect(),
-            notifications: self.notifications.lock().unwrap().iter().cloned().collect(),
+            connected: self.connections.locked().keys().cloned().collect(),
+            activity: self.activity.locked().iter().cloned().collect(),
+            clipboard_history: self.clipboard_history.locked().iter().cloned().collect(),
+            notifications: self.notifications.locked().iter().cloned().collect(),
             mirror: self.mirror.status(),
             screen_share: self.screen.status(),
             features: self.features.all(),
@@ -402,7 +382,7 @@ impl State {
         if text.trim().is_empty() || !self.features.enabled("keepHistory") {
             return;
         }
-        let mut history = self.clipboard_history.lock().unwrap();
+        let mut history = self.clipboard_history.locked();
         if history.front().is_some_and(|item| item.text == text) {
             return;
         }
@@ -415,8 +395,8 @@ impl State {
     }
 
     pub fn clear_history(&self) {
-        self.clipboard_history.lock().unwrap().clear();
-        self.notifications.lock().unwrap().clear();
+        self.clipboard_history.locked().clear();
+        self.notifications.locked().clear();
     }
 
     /// Remembers a forwarded phone notification (newest first, 30 kept).
@@ -436,7 +416,7 @@ impl State {
         if !self.features.enabled("keepHistory") {
             return;
         }
-        let mut list = self.notifications.lock().unwrap();
+        let mut list = self.notifications.locked();
         list.push_front(NotificationItem {
             app: app.to_string(),
             title: title.to_string(),
@@ -458,7 +438,7 @@ impl State {
         done: u64,
         total: u64,
     ) {
-        self.progress.lock().unwrap().insert(
+        self.progress.locked().insert(
             id.to_string(),
             Progress {
                 info: TransferProgress {
@@ -477,7 +457,7 @@ impl State {
     }
 
     pub fn progress_update(&self, id: &str, done: u64) {
-        if let Some(entry) = self.progress.lock().unwrap().get_mut(id) {
+        if let Some(entry) = self.progress.locked().get_mut(id) {
             entry.info.done = done;
             let elapsed = entry.started.elapsed().as_secs_f64();
             if elapsed > 0.2 {
@@ -488,14 +468,13 @@ impl State {
     }
 
     pub fn progress_end(&self, id: &str) {
-        self.progress.lock().unwrap().remove(id);
+        self.progress.locked().remove(id);
     }
 
     fn transfers_in_progress(&self) -> Vec<TransferProgress> {
         let mut list: Vec<TransferProgress> = self
             .progress
-            .lock()
-            .unwrap()
+            .locked()
             .values()
             .map(|entry| entry.info.clone())
             .collect();
@@ -509,7 +488,7 @@ impl State {
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_secs())
             .unwrap_or(0);
-        let mut feed = self.activity.lock().unwrap();
+        let mut feed = self.activity.locked();
         feed.push_front(ActivityItem {
             kind: kind.to_string(),
             text,
@@ -553,8 +532,8 @@ mod invite_tests {
     #[test]
     fn an_expired_invitation_is_closed() {
         let state = state("expired");
-        *state.invite.lock().unwrap() = Some(("ab".repeat(8), Instant::now()));
+        *state.invite.locked() = Some(("ab".repeat(8), Instant::now()));
         assert!(!state.invite_active());
-        assert!(state.invite.lock().unwrap().is_none());
+        assert!(state.invite.locked().is_none());
     }
 }

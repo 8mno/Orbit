@@ -16,6 +16,7 @@ pub mod screen;
 pub mod session;
 pub mod share;
 pub mod state;
+pub mod sync;
 pub mod transfer;
 
 pub use peer::{handle_peer, BoxError};
