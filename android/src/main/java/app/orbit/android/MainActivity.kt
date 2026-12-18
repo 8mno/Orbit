@@ -55,6 +55,12 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    // Android only lets an app read the clipboard once its window has focus, so this is the moment to sync.
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) (application as OrbitApp).controller.syncClipboardIfChanged()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)

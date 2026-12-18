@@ -10,8 +10,9 @@ use std::sync::{Arc, Mutex};
 use orbit_core::QuietHours;
 
 /// Every switch the daemon knows. All of them default to on.
-pub const NAMES: [&str; 11] = [
+pub const NAMES: [&str; 12] = [
     "clipboardFromPhone",
+    "clipboardAutoSync",
     "notificationsFromPhone",
     "filesFromPhone",
     "textFromPhone",

@@ -80,6 +80,7 @@ fun SettingsPageScreen(id: String, controller: LinkController, setup: SetupStatu
             }
             OrbitCard {
                 SectionTitle("From this phone to your PC")
+                FeatureSwitch("Send my clipboard to the PC automatically", "Text you copy is sent while Orbit is open. Pictures and long text are still sent by hand.", controller.autoClipboardSync) { controller.autoClipboardSync = it }
                 FeatureSwitch("Phone notifications", "Show this phone's notifications on the PC. Pick apps under Notifications.", controller.forwardNotifications) { controller.forwardNotifications = it }
                 FeatureSwitch("Battery and storage", "Share battery level and free space with the PC.", controller.shareDeviceStatus) { controller.shareDeviceStatus = it }
                 FeatureSwitch("My picture", "Show your picture on the PC. Off removes it there.", controller.sharePhoto) { controller.sharePhoto = it }
