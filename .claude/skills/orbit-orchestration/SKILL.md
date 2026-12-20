@@ -33,7 +33,7 @@ IMPLEMENTATION, then CODE REVIEW by a fresh `orbit-code-review` subagent that di
 GraphQL is blocked here, so `gh pr create`, `gh pr list`, `gh pr view` and `gh pr merge` fail. Use REST.
 
 ```bash
-git -C <repo> -c push.negotiate=true push -u origin <branch>
+git -C <repo> push -u origin <branch>
 gh api repos/8mno/Orbit/pulls -f title='<title>' -f head='<branch>' -f base='main' -f body="$(cat body.md)"
 ```
 
@@ -52,9 +52,12 @@ PR body, per `docs/PROJECT_RULES.md` release-notes section: problem, what change
 
 ```bash
 sha=$(gh api repos/8mno/Orbit/pulls/<n> --jq .head.sha)
-gh api repos/8mno/Orbit/commits/$sha/check-runs --jq '.check_runs[] | [.name,.status,.conclusion] | @tsv'
-gh api repos/8mno/Orbit/actions/runs/<run_id>/jobs --jq '.jobs[] | [.name,.conclusion] | @tsv'
+gh api --paginate repos/8mno/Orbit/commits/$sha/check-runs --jq '.check_runs[] | [.name,.status,.conclusion] | @tsv'
+gh api "repos/8mno/Orbit/actions/runs?head_sha=$sha" --jq '.workflow_runs[] | [.id,.name,.event,.status,.conclusion] | @tsv'
+gh api repos/8mno/Orbit/actions/runs/<run_id>/jobs --jq '.jobs[] | [.id,.name,.conclusion] | @tsv'
 ```
+
+Check-run names are the bare job names (`check`, `build`, `windows-core`, ...), not the "Desktop / check" label the PR page shows. Both workflows also run on `push`, so expect two runs per job on a PR branch (one per event); every one of them must be `success`.
 
 Failed job logs: `gh api repos/8mno/Orbit/actions/jobs/<job_id>/logs`. Path filters mean a docs-only or `.claude`-only PR runs no workflows; say so in the PR instead of calling it green.
 
@@ -63,14 +66,14 @@ Failed job logs: `gh api repos/8mno/Orbit/actions/jobs/<job_id>/logs`. Path filt
 - Base is `main` (re-check; do not assume).
 - Acceptance criteria met, shown by evidence.
 - Independent code review approved; independent QA confirmed; reports saved under `REVIEW_REPORTS/` and `TEST_REPORTS/`.
-- `Desktop / check` green when the PR touches `desktop/**`, `packaging/**`, `scripts/**` or `branding/**`; `Android / build` green when it touches `android/**`. Windows and Debian-source jobs are advisory but their result goes in the PR. No required check failing, none skipped to get a green.
-- No unresolved blocking security finding. No merge conflict (`gh api repos/8mno/Orbit/pulls/<n> --jq .mergeable_state`). Final diff read; no unrelated changes.
-- State the release effect: a PR touching anything besides `docs/**` or `*.md` publishes a release and updates the owner's devices once merged.
+- `check` (workflow Desktop) green when the PR touches `desktop/**`, `packaging/**`, `scripts/**` or `branding/**`; `build` (workflow Android) green when it touches `android/**`. Windows and Debian-source jobs are advisory but their result goes in the PR. No required check failing, none skipped to get a green.
+- No unresolved blocking security finding. No merge conflict: `gh api repos/8mno/Orbit/pulls/<n> --jq .mergeable_state` must be `clean`. `unknown` is normal right after a push, so query again; `dirty` is a conflict; `behind`, `blocked`, `unstable` or `draft` means stop and read why. Final diff read; no unrelated changes.
+- State the release effect: a PR touching anything besides `docs/**` or `**.md` publishes a release and updates the owner's devices once merged.
 
 Merge with squash:
 
 ```bash
-gh api -X PUT repos/8mno/Orbit/pulls/<n>/merge -f merge_method=squash
+gh api -X PUT repos/8mno/Orbit/pulls/<n>/merge -f merge_method=squash -f sha=<head sha that was reviewed and tested>
 gh api repos/8mno/Orbit/pulls/<n> --jq '[.merged,.merge_commit_sha]'   # verify, do not assume
 ```
 
@@ -86,7 +89,7 @@ Claiming device verification. Claiming a merge without reading the PR state back
 
 ## Good and bad
 
-- Good: "QA subagent re-ran `cargo test --locked --workspace`: 41 passed, 0 failed (output in TEST_REPORTS/...)."
+- Good: "QA subagent re-ran `cargo test --workspace`: N passed, 0 failed, output saved in TEST_REPORTS/<file>."
 - Bad: "The engineer says all tests pass, merging."
-- Good: PR touches `android/**`, `Android / build` completed `success` on the head SHA, merge summary says "this publishes a release".
+- Good: PR touches `android/**`, `build` (workflow Android) completed `success` on the head SHA, merge summary says "this publishes a release".
 - Bad: PR touches `desktop/**` but no check run exists because the workflow was filtered; merged as "green".

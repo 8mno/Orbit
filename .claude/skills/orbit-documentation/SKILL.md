@@ -14,7 +14,7 @@ description: Use when writing or reconciling Orbit documentation - README, insta
 - The code is the source of truth. Before stating how something works, read the code or run it.
 - Known drift: the handoff says Android `minSdk 29`, the build says 24; older phase logs describe states the current-status section replaces. Reconcile claim by claim, with the file you checked.
 - `README.md` speaks to the person who uses Orbit; no developer jargon, no unimplemented features, no privacy claim that has not been checked in code.
-- Any `docs/**` or `*.md`-only change does not publish a release (`release.yml`). Keep documentation PRs separate from code PRs so that stays true.
+- Any `docs/**` or `**.md`-only change does not publish a release (`release.yml`). Keep documentation PRs separate from code PRs so that stays true.
 - PR descriptions carry `### What's new` and `### Fixes` for release notes, written for the owner.
 - Do not mark a `DEVICE_ACCEPTANCE.md` step Pass. Only the owner records device results.
 

@@ -14,15 +14,15 @@ Rust, from `desktop/`:
 ```bash
 cargo fmt --all --check
 cargo clippy --locked --workspace --all-targets -- -D warnings
-cargo test --locked --workspace
+cargo test --workspace
 cargo build --release --workspace
 ```
 
-Baseline on `main` at `7070320` (2026-12-19): fmt clean; tests 82 passed, 0 failed (orbit-core 7 unit + 12 framing, orbit-net 4 + 4 storage + 2 tls_loopback, orbitd 47 unit + 1 + 5 pairing). See `TEST_REPORTS/2026-12-19-baseline-rust.md`.
+Baseline on `main` at `7070320` (2026-12-19): fmt clean; tests 82 passed, 0 failed (orbit-core 7 unit + 12 framing, orbit-net 4 + 4 storage + 2 tls_loopback, orbitd 47 unit + 1 + 5 pairing). That run used `--locked` (stricter than CI's plain `cargo test --workspace`). See `TEST_REPORTS/2026-12-19-T-000-baseline-rust.md`.
 
 Desktop window, as in `desktop.yml`: `python3 -m py_compile desktop/ui/orbit-ui.py`; the window opened under `xvfb-run` against `orbitd` and against `desktop/ui/tests/fake_daemon.py`; `desktop/ui/tests/mirror_decode_test.py` for H.264. Windows: `python desktop/windows/test_update.py` on Windows only.
 
-Android, from `android/`: `./gradlew testDebugUnitTest assembleDebug`. Not confirmed runnable in the agent environment; if you cannot run it, report "not run" and point to the `Android / build` job.
+Android, from `android/`: `./gradlew testDebugUnitTest assembleDebug`. Not confirmed runnable in the agent environment; if you cannot run it, report "not run" and point to the `build` (workflow Android) job.
 
 ## What counts as verified
 
@@ -32,7 +32,7 @@ Android, from `android/`: `./gradlew testDebugUnitTest assembleDebug`. Not confi
 
 ## Test quality
 
-A test must fail when the behaviour breaks. Check: does it assert an outcome or just that code ran? Does it cover the error path and boundaries (empty, maximum size, bad offset, duplicate name, non-ASCII names, disconnect mid-transfer)? Is it deterministic (no sleeps used as synchronisation, no dependence on port 17160 being free; tests pass `--port`)? A bug-fix PR must contain a test you have seen fail on the unfixed code.
+A test must fail when the behaviour breaks. Check: does it assert an outcome or just that code ran? Does it cover the error path and boundaries (empty, maximum size, bad offset, duplicate name, non-ASCII names, disconnect mid-transfer)? Is it deterministic (no sleeps used as synchronisation, no dependence on port 17160 being free; smoke steps pass `--port` and tests that start a daemon must choose a free port)? A bug-fix PR must contain a test you have seen fail on the unfixed code.
 
 ## Report (to `TEST_REPORTS/`)
 

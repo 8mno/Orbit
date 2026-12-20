@@ -23,7 +23,7 @@ android/src/main/java/app/orbit/...    desktop/
 ## Facts that shape every decision
 
 - The protocol is implemented twice, independently: Rust in `orbit-core` and `orbit-net`, Kotlin in `android/.../core` and `link/`. There is no FFI or generated code between them. Any packet change must change both sides and the tests on both sides. "Rust-first" applies to the desktop; Android keeps Kotlin for the wire protocol today.
-- Desktop dependencies are deliberately small: serde, rustls (ring), rcgen, sha2, tokio, mdns-sd, local-ip-address, base64 (`desktop/Cargo.toml`, crate manifests). Release profile is size-optimised (`opt-level = "s"`, LTO, `panic = "abort"`). The owner's PC is a Core 2 T5600 with 2.4 GiB RAM. Do not add heavy dependencies without an ADR.
+- Desktop dependencies are deliberately small: serde, serde_json, rustls (ring), tokio-rustls, rcgen, sha2, tokio, mdns-sd, local-ip-address, base64 (`desktop/Cargo.toml`, crate manifests). Release profile is size-optimised (`opt-level = "s"`, LTO, `panic = "abort"`). The owner's PC is a Core 2 T5600 with 2.4 GiB RAM. Do not add heavy dependencies without an ADR.
 - `orbitd` runs desktop features by shelling out (`xclip`, `xdotool`, `notify-send` on Linux; PowerShell on Windows through `powershell.rs`). Arguments always go as arrays, never through a shell.
 - There is no database. State is files under `~/.config/orbit` (`ORBIT_CONFIG_DIR` overrides it) and Android app storage. The control socket is `$XDG_RUNTIME_DIR/orbit.sock`.
 - The window is a thin client of the daemon. It must not hold business logic that `orbitd` or `orbitctl` also need.

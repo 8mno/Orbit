@@ -11,7 +11,7 @@ Workspace members: `orbit-core` (serde, serde_json), `orbit-net` (rustls with ri
 
 ## Standards
 
-- Match what CI enforces exactly: `cargo fmt --all --check`; `cargo clippy --locked --workspace --all-targets -- -D warnings`; `cargo test --workspace`; `cargo build --release --workspace` (run from `desktop/`). `Cargo.lock` is committed and CI uses `--locked`; changing dependencies updates it in the same PR.
+- Match what CI enforces exactly: `cargo fmt --all --check`; `cargo clippy --locked --workspace --all-targets -- -D warnings`; `cargo test --workspace`; `cargo build --release --workspace` (run from `desktop/`). `Cargo.lock` is committed. CI uses `--locked` for Clippy and for the Windows and release builds, not for `cargo test`; running `--locked` locally is a stricter extra. Changing dependencies updates the lockfile in the same PR.
 - New dependency: justify in the PR (size, maintenance, licence compatible with GPL-3.0-or-later, effect on idle RAM). Prefer the standard library and existing dependencies. Review supply-chain risk before adding.
 - Subprocesses (`xclip`, `xdotool`, `notify-send`, PowerShell): argument arrays only, with timeouts, never a shell string.
 - Streaming code is bounded: channels with capacity, chunked reads. Never buffer a whole file.

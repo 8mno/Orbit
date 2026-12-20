@@ -21,7 +21,7 @@ Verified in the working environment on 2026-12-19:
 
 ## Release side effect
 
-`.github/workflows/release.yml` runs on every push to `main` except changes that touch only `docs/**` or `*.md` files. It builds the APK, `.deb`, AppImage and Windows installer, publishes a GitHub release, and keeps only the newest five. Orbit's built-in updater reads the latest release. Merging a code change therefore updates the owner's phone and PC. Every merge summary must say whether the merge will publish a release.
+`.github/workflows/release.yml` runs on every push to `main` except changes that touch only `docs/**` or `**.md` files. It builds the APK, `.deb`, AppImage and Windows installer, publishes a GitHub release, and keeps only the newest five. Orbit's built-in updater reads the latest release. Merging a code change therefore updates the owner's phone and PC. Every merge summary must say whether the merge will publish a release.
 
 ## Roles
 
@@ -45,13 +45,15 @@ Roles are used when the task needs them. Do not start a role to fill a slot.
 | 14 | Clipboard Sync Engineer | `orbit-rust-engineering` + `orbit-android-engineering` | `orbitd/src/{clipboard,clipboard_sync}.rs`, Android `link/ClipboardImages.kt`, `ui/ClipboardScreen.kt` |
 | 15 | Notification Sync Engineer | `orbit-android-engineering` + `orbit-linux-engineering` | `orbitd/src/notification.rs`, Android `notifications/**` |
 | 16 | Remote Interaction Engineer | `orbit-linux-engineering` + `orbit-android-engineering` | `orbitd/src/{remote_input,screen,mirror}.rs`, Android `remote/**`, `mirror/**`, `pcscreen/**` |
-| 17 | Device Discovery and Pairing Engineer | `orbit-networking` + `orbit-security` | `orbit-net/src/pairing.rs`, Android `link/{Pairing,PairInvite,QrScanner}.kt` |
+| 17 | Device Discovery and Pairing Engineer | `orbit-networking` + `orbit-security` | `orbit-net/src/pairing.rs`, Android `core/Pairing.kt`, `link/{PairInvite,QrScanner}.kt` |
 | 18 | Security Engineer | `orbit-security` | Read-only audits; findings in `REVIEW_REPORTS/` |
 | 19 | QA and Testing Engineer | `orbit-qa` | Tests, `TEST_REPORTS/`, `docs/DEVICE_ACCEPTANCE.md` |
 | 20 | Performance Engineer | `orbit-performance` | Baselines in `TEST_REPORTS/` |
 | 21 | Code Review Engineer | `orbit-code-review` | `REVIEW_REPORTS/` |
 | 22 | Documentation Engineer | `orbit-documentation` | `README.md`, `docs/**` |
 | 23 | DevOps and Release Engineer | `orbit-devops` | `.github/workflows/**`, `scripts/`, `VERSION` |
+
+The "Owns" column is domain ownership, and several roles share files (for example `clipboard.rs`, `notification.rs`, `orbit-ui.py`). The edit lock is the `ACTIVE_TASKS.md` row: only the task holding a path may edit it, whichever role it is assigned to.
 
 Roles 6, 7, 13 to 17 do not have their own skill. They use the skills named in the table, because their domain is a slice of those codebases. A separate skill is added only when a role keeps repeating the same correction.
 

@@ -20,5 +20,5 @@ Entry format: ID, date, status, context, decision, alternatives, consequences, a
 ## D-003 (2026-12-19, accepted): team policy supplies the merge gates GitHub does not
 
 - Context: `main` is unprotected and has no required checks.
-- Decision: the merge conditions in `orbit-orchestration` are mandatory team policy. The jobs `Desktop / check` and `Android / build` are treated as required when a PR touches their paths. Windows and Debian-source jobs are advisory (`continue-on-error: true` in the workflows) but their result is reported in the PR.
+- Decision: the merge conditions in `orbit-orchestration` are mandatory team policy. The jobs `check` (workflow Desktop) and `build` (workflow Android) are treated as required when a PR touches their paths. Windows and Debian-source jobs are advisory (`continue-on-error: true` in the workflows) but their result is reported in the PR.
 - Consequence: no technical enforcement; the orchestrator must verify the actual GitHub state before every merge.

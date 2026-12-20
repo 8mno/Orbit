@@ -20,7 +20,7 @@ Target: Linux Mint 21.3 XFCE on X11 (Ubuntu 22.04 base), x86_64, low-powered. CI
 - A new runtime tool is added in three places: `debian/control`, `packaging/orbit-doctor`, and the AppImage's check, so the owner sees a clear "missing on this computer" message instead of a silent failure.
 - Under the systemd user service there may be no `DISPLAY`; the code already has a fallback. Keep it working.
 - X11 only for input and capture today; do not assume Wayland works.
-- Packaging changes are proven by the `Desktop / check` job: it builds the `.deb`, lists its contents (`/usr/bin/orbit-ui`, `orbitd.service`, `orbit.desktop`, `orbit-doctor`) and builds and extracts the AppImage. Extend those assertions when adding files.
+- Packaging changes are proven by the `check` (workflow Desktop) job: it builds the `.deb`, lists its contents (`/usr/bin/orbit-ui`, `orbitd.service`, `orbit.desktop`, `orbit-doctor`) and builds and extracts the AppImage. Extend those assertions when adding files.
 - Idle CPU and RAM matter more than features.
 
 ## Prohibited

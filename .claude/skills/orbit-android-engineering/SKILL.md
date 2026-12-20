@@ -7,7 +7,7 @@ description: Use when changing Orbit's Android app under android/ - Kotlin, Jetp
 
 ## Facts from `android/`
 
-Package `app.orbit.android`. Kotlin 2.4.21, Android Gradle Plugin 9.5.3, Compose with Material3, `minSdk = 24`, `targetSdk = 35`, `compileSdk = 37`, Kotlin JVM target 17 (CI builds with Temurin 21). Version code comes from `-PbuildNumber`; CI computes it from `VERSION` and the release tags. The release APK is signed with a key supplied as CI secrets; without it the debug key is used and the app cannot update an installed Orbit.
+Package `app.orbit.android`. Kotlin 2.4.21, Android Gradle Plugin 9.5.3, Compose with Material3, `minSdk = 24`, `targetSdk = 35`, `compileSdk = 37`, Kotlin JVM target 17 (CI builds with Temurin 21). Version code comes from `-PbuildNumber`; CI computes it from `VERSION` and the release tags. The APK that CI publishes is the `debug` build type, signed with a key supplied as CI secrets (there is no separate release build type); without it the debug key is used and the app cannot update an installed Orbit.
 
 Structure: `core/` (Packet, PacketReader, Pairing), `link/` (LinkController, OrbitLink, OrbitSession, TrustStore, Identity, DesktopDiscovery, backup, clipboard images), `ui/` (Compose screens, theme), `notifications/` (NotificationListenerService), `remote/` (AccessibilityService), `mirror/` (screen capture), `pcscreen/` (H.264 decode), `update/`. `OrbitConnectionService` is the foreground service. `BootReceiver` reconnects after boot and after an update.
 
@@ -22,7 +22,7 @@ Structure: `core/` (Packet, PacketReader, Pairing), `link/` (LinkController, Orb
 
 ## Tests and proof
 
-`./gradlew testDebugUnitTest assembleDebug` from `android/` is the CI gate (`Android / build`). Lint runs but does not block. Unit tests live in `android/src/test/java/app/orbit/android/**`. Local Gradle availability in the agent environment is unconfirmed; if it cannot run, say "not run locally, proven by CI only".
+`./gradlew testDebugUnitTest assembleDebug` from `android/` is the CI gate (`build` (workflow Android)). Lint runs but does not block. Unit tests live in `android/src/test/java/app/orbit/android/**`. Local Gradle availability in the agent environment is unconfirmed; if it cannot run, say "not run locally, proven by CI only".
 
 ## Prohibited
 
@@ -30,7 +30,7 @@ Adding permissions without an ADR and a user-visible explanation. Logging notifi
 
 ## Good and bad
 
-- Good: new `link/ReconnectPolicy.kt` with a unit test, called from `LinkController`.
+- Good: a new `link/ReconnectPolicy.kt` (hypothetical file) with a unit test, called from `LinkController`.
 - Bad: another 300 lines inside `LinkController.kt`.
 - Good: notification forwarding skips group summaries and repeats, with a test.
 - Bad: forwarding every notification including the user's private message text with no per-app filter.
