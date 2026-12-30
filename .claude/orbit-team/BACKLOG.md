@@ -5,7 +5,7 @@ Priority: P0 broken or unsafe, P1 high impact, P2 useful, P3 later. Source says 
 | ID | Item | Priority | Source | Notes |
 |---|---|---|---|---|
 | BL-001 | Owner records results in `docs/DEVICE_ACCEPTANCE.md` (HiOS background survival, TLS interop, orbitd idle RAM and CPU on the Core 2, mirroring) | P0 | `docs/CHATGPT_HANDOFF.md`, current status | Only the owner can do this. Blocks claims of "working". |
-| BL-002 | Cross-language wire tests: Kotlin packets parsed by Rust and the reverse, pairing code equality | P1 | Architecture review of file list | Suspected gap; QA confirms first. |
+| BL-002 | Cross-language packet tests: fixed JSON packet bytes parsed by both `PacketReader` implementations, same expected fields | P2 | Architecture review; narrowed 2026-12-28 | Pairing-code equality is already covered by a shared vector (see `INTEGRATION_STATUS.md`). Only packet bytes remain. |
 | BL-003 | Split `LinkController.kt` (about 1,780 lines) by feature, behaviour-preserving | P2 | `docs/CHATGPT_HANDOFF.md` | Needs characterisation tests first. Single-owner file. |
 | BL-004 | Split `desktop/ui/orbit-ui.py` (about 3,340 lines) | P2 | `docs/CHATGPT_HANDOFF.md` | Same rule. Smoke tests exist in `desktop.yml`. |
 | BL-005 | Make Android lint blocking after the first report is reviewed | P2 | `.github/workflows/android.yml` comment | Review the uploaded `orbit-android-lint-report` artifact. |
