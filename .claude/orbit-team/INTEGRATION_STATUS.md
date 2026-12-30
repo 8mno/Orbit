@@ -4,7 +4,7 @@ State of each cross-platform seam. "CI" means a GitHub Actions job proves it; "D
 
 | Seam | CI | Device | Evidence |
 |---|---|---|---|
-| Packet framing, Rust | `cargo test` (`orbit-core/tests/framing.rs`) | unknown | file exists; run pending, see `TEST_REPORTS/` |
+| Packet framing, Rust | `cargo test` (`orbit-core/tests/framing.rs`) | unknown | 12 framing tests pass (82 total workspace tests, `TEST_REPORTS/2026-12-28-T-002-baseline-rust-and-idle.md`) |
 | Packet size cap | `MAX_PACKET_SIZE` is 256 KiB in `orbit-core/src/reader.rs` and `android/.../core/Packet.kt` (verified equal 2026-12-28) | unknown | Value matches; byte-level packet parity is still untested across languages |
 | Packet framing, Kotlin | `PacketTest.kt` in `testDebugUnitTest` | unknown | file exists; not run here |
 | Rust against Kotlin wire compatibility | none | unknown | No cross-language test was found in the file list (tests are `desktop/crates/*/tests` and `android/src/test`, run in separate jobs). Recorded as a suspected gap, to be confirmed by QA, not as a pass. |

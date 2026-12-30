@@ -18,4 +18,4 @@ Not verified on the owner's hardware: everything in `docs/DEVICE_ACCEPTANCE.md`.
 
 | Date | Item | PR | Verified |
 |---|---|---|---|
-| 2026-12-20 | Team scaffolding (T-001) | #52 (squash 70dac67) | Review approved twice; no CI applicable; no release triggered (verified: no Release run for the merge commit) |
+| 2026-12-20 | Team scaffolding (T-001) | #52 (squash 70dac67) | Independent review and re-review of the fix commit both approved (see `REVIEW_REPORTS/2026-12-19-T-001-code-review.md`); no CI applicable; no release triggered (verified: no Release run for the merge commit) |
