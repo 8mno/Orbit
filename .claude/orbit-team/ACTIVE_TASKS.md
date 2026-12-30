@@ -8,4 +8,4 @@ Required fields per task: ID, description, priority (P0 to P3), assigned role, a
 
 | ID | Task | Role | Paths owned | Status | Review |
 |---|---|---|---|---|---|
-| T-001 | Team scaffolding (`.claude/`) | Director | `.claude/**` | RE-REVIEW of review fixes | approved with nits (fixed), re-review pending |
+| T-002 | Record verified baseline and correct team docs | Director | `.claude/orbit-team/**`, `.claude/skills/orbit-orchestration/SKILL.md` | CODE REVIEW | pending |

@@ -77,7 +77,7 @@ gh api -X PUT repos/8mno/Orbit/pulls/<n>/merge -f merge_method=squash -f sha=<he
 gh api repos/8mno/Orbit/pulls/<n> --jq '[.merged,.merge_commit_sha]'   # verify, do not assume
 ```
 
-Afterwards: check the CI run for the new `main` commit, confirm the changes are on `main`, update `ROADMAP.md` and `ACTIVE_TASKS.md`, delete the task branch (`gh api -X DELETE repos/8mno/Orbit/git/refs/heads/<branch>`).
+Afterwards: check the CI run for the new `main` commit, confirm the changes are on `main`, update `ROADMAP.md` and `ACTIVE_TASKS.md`, try to delete the task branch (`git push origin --delete <branch>`). In this environment both that and the REST delete are blocked by the proxy, so list the stale branch in `BLOCKERS.md` for the owner to delete from GitHub.
 
 ## Handling failures
 

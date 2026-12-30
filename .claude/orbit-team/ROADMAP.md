@@ -1,6 +1,6 @@
 # Roadmap
 
-Status as of 2026-12-19. Phases 1 and 2 of team setup are in progress; Phase 3 assessments have not run, so the technical roadmap below is a draft built only from what the repository already says. It is replaced by the unified roadmap once assessments are reviewed.
+Status as of 2026-12-30. Team setup (phases 1 and 2) is done and merged. Phase 3 is partly done: the Rust baseline and a protocol-parity spot check are recorded; the independent security, architecture and product/UX assessments could not run because of the usage limit (B-005). The technical roadmap below is therefore still a draft built from what the repository says, plus those two verified checks.
 
 ## Product state (from `README.md` and `docs/CHATGPT_HANDOFF.md`)
 
@@ -18,4 +18,4 @@ Not verified on the owner's hardware: everything in `docs/DEVICE_ACCEPTANCE.md`.
 
 | Date | Item | PR | Verified |
 |---|---|---|---|
-| 2026-12-19 | Team scaffolding | pending | pending |
+| 2026-12-20 | Team scaffolding (T-001) | #52 (squash 70dac67) | Review approved twice; no CI applicable; no release triggered (verified: no Release run for the merge commit) |
